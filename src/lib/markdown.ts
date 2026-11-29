@@ -2,7 +2,7 @@
  * サイト内で書く記事の Markdown。エディタ（GUI / Markdown）・プレビュー・記事ページで共有する。
  *
  * ブロック: 見出し1〜3・段落（中央 / 右寄せ）・箇条書き・番号付きリスト・引用（出典つき）・コード・
- * 画像・埋め込み（URL だけの行 → リンクカード）・ファイル（[名前.pdf](URL)）・目次（[toc]）・区切り線。
+ * 画像（`.mp4` などの動画なら再生できる形）・埋め込み（URL だけの行 → リンクカード。YouTube はプレーヤー）・ファイル（[名前.pdf](URL)）・目次（[toc]）・区切り線。
  * 行内: **太字** __太字__ *斜体* ~~取り消し線~~ `コード` [リンク](https://…)。
  *
  * `<p align="center">` は記法として読むだけで、HTML としては一切通さない。リンク・画像は http(s) だけ
@@ -237,6 +237,37 @@ export type Seg = { text: string; cls: '' | 'i-b' | 'i-i' | 'i-s' | 'i-c'; href:
 const isHttp = (u: string) => /^https?:\/\//i.test(u);
 /** 画像・ファイルの URL として使えるか（http(s) か、アップロードしたファイル）。 */
 export const isMediaUrl = (u: string) => isHttp(u) || RE_UPLOAD_PATH.test(u);
+/** 画像ブロックの URL が動画か（拡張子で見る）。 */
+export const isVideoUrl = (u: string) =>
+	/\.(?:mp4|m4v|webm|mov)(?:[?#].*)?$/i.test(String(u || ''));
+
+/**
+ * YouTube の動画の URL なら、動画 ID と開始秒を返す。
+ * watch?v= / youtu.be / shorts / embed / live の形を受け付ける。
+ */
+export function youtubeOf(u: string): { id: string; start: number } | null {
+	let url: URL;
+	try {
+		url = new URL(String(u || '').trim());
+	} catch {
+		return null;
+	}
+	if (!/^https?:$/.test(url.protocol)) return null;
+	const host = url.hostname.replace(/^(?:www|m|music)\./, '');
+	let id: string | null = null;
+	if (host === 'youtu.be') id = url.pathname.slice(1).split('/')[0];
+	else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+		if (url.pathname === '/watch') id = url.searchParams.get('v');
+		else id = url.pathname.match(/^\/(?:shorts|embed|live|v)\/([^/]+)/)?.[1] ?? null;
+	}
+	if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
+	// t=90 / t=1m30s / start=90
+	const t = url.searchParams.get('t') ?? url.searchParams.get('start') ?? '';
+	let start = 0;
+	const tm = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+	if (t && tm) start = +(tm[1] ?? 0) * 3600 + +(tm[2] ?? 0) * 60 + +(tm[3] ?? 0);
+	return { id, start };
+}
 
 /** 行内の記法を分解する。リンクは http(s) のものだけを通す。 */
 export function inline(text: string): Seg[] {
@@ -277,7 +308,9 @@ export type ViewBlock =
 	| { kind: 'ul' | 'ol'; items: Seg[][] }
 	| { kind: 'code'; text: string; lang: string }
 	| { kind: 'img'; url: string | null; caption: string }
+	| { kind: 'video'; url: string; caption: string }
 	| { kind: 'embed'; href: string | null; host: string }
+	| { kind: 'youtube'; id: string; start: number; href: string }
 	| { kind: 'file'; href: string | null; name: string; ext: string; host: string }
 	| { kind: 'toc'; items: TocItem[] }
 	| { kind: 'hr' };
@@ -346,15 +379,22 @@ export function toView(blocks: Block[], prefix = 'sec-'): { view: ViewBlock[]; t
 				view.push({ kind: 'code', text: t, lang: b.lang || '' });
 				break;
 			case 'img':
-				view.push({ kind: 'img', url: media, caption: t });
+				if (media && isVideoUrl(media)) view.push({ kind: 'video', url: media, caption: t });
+				else view.push({ kind: 'img', url: media, caption: t });
 				break;
-			case 'embed':
+			case 'embed': {
+				const yt = url && youtubeOf(url);
+				if (yt) {
+					view.push({ kind: 'youtube', ...yt, href: url! });
+					break;
+				}
 				view.push({
 					kind: 'embed',
 					href: url && /^\S+$/.test(url) ? url : null,
 					host: hostOf(b.url)
 				});
 				break;
+			}
 			case 'file':
 				view.push({
 					kind: 'file',

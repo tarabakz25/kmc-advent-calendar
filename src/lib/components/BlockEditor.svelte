@@ -5,18 +5,20 @@
 		extOf,
 		hostOf,
 		isMediaUrl,
+		isVideoUrl,
 		parse,
 		tocOf,
 		type Align,
 		type Block,
-		type BlockType
+		type BlockType,
+		youtubeOf
 	} from '#lib/markdown.ts';
-	import { filesOf, isImageMime, isTextImport, mimeOf, uploadFile } from '#lib/upload.ts';
+	import { filesOf, isMediaMime, isTextImport, mimeOf, uploadFile } from '#lib/upload.ts';
 
 	/**
 	 * Notion 風のブロックエディタ。1ブロック = 1つの入力欄。
 	 * 「/」でブロックを挿入、「# 」「- 」「> 」などの Markdown 記法を打つとその場で変換する。
-	 * 画像・ファイルは、ドラッグ＆ドロップ・貼り付け・ファイル選択でアップロードできる（.md は本文として読み込む）。
+	 * 画像・動画・ファイルは、ドラッグ＆ドロップ・貼り付け・ファイル選択でアップロードできる（.md は本文として読み込む）。
 	 */
 	let {
 		blocks,
@@ -55,8 +57,20 @@
 		['ol', '番号付きリスト', '1.', '「1. 」でも変換', 'ol list number risuto bangou'],
 		['quote', '引用', '“', '「> 」でも変換 · 出典つき', 'quote inyou'],
 		['code', 'コード', '</>', '「```」でも変換', 'code kodo'],
-		['img', '画像', 'IMG', 'アップロード・URLで画像を表示', 'img image gazou picture'],
-		['embed', '埋め込み', 'URL', 'リンクをカードで表示', 'embed link url umekomi card'],
+		[
+			'img',
+			'画像・動画',
+			'IMG',
+			'アップロード・URLで画像や動画を表示',
+			'img image gazou picture video douga movie mp4'
+		],
+		[
+			'embed',
+			'埋め込み',
+			'URL',
+			'リンクをカード・YouTube を再生できる形で表示',
+			'embed link url umekomi card youtube video douga'
+		],
 		['file', 'ファイル', 'PDF', 'PDFなどのファイルを添付', 'file pdf fairu upload'],
 		['toc', '目次', 'TOC', '見出しから目次を作る', 'toc mokuji contents'],
 		['hr', '区切り線', '—', '「---」でも変換', 'hr divider line kugiri']
@@ -70,7 +84,7 @@
 		ol: '番号リスト',
 		quote: '引用',
 		code: 'コード',
-		img: '画像',
+		img: '画像・動画',
 		embed: '埋め込み',
 		file: 'ファイル',
 		toc: '目次',
@@ -548,7 +562,7 @@
 				onerror(`「${f.name}」はアップロードできない種類のファイルです`);
 				continue;
 			}
-			const b = isImageMime(mime) ? blk('img', '', { url: '' }) : blk('file', f.name, { url: '' });
+			const b = isMediaMime(mime) ? blk('img', '', { url: '' }) : blk('file', f.name, { url: '' });
 			made.push(b);
 			jobs.push([b, f]);
 		}
@@ -675,6 +689,7 @@
 			{@const head = b.type === 'h1' || b.type === 'h2' || b.type === 'h3'}
 			{@const okImg = b.type === 'img' && isMediaUrl(b.url || '')}
 			{@const upName = uploading[b.id]}
+			{@const yt = b.type === 'embed' ? youtubeOf(b.url) : null}
 			<div
 				class="nb nb-t-{b.type}"
 				class:nb-first={i === 0}
@@ -784,7 +799,13 @@
 					{:else if b.type === 'img'}
 						<figure class="nb-img">
 							{#if okImg}
-								<img src={b.url} alt={b.text} />
+								{#if isVideoUrl(b.url)}
+									<!-- svelte-ignore a11y_media_has_caption -->
+									<video class="nb-video" src={b.url} controls playsinline preload="metadata"
+									></video>
+								{:else}
+									<img src={b.url} alt={b.text} />
+								{/if}
 								<input
 									class="nb-cap"
 									type="text"
@@ -799,7 +820,7 @@
 								<input
 									class="nb-url nb-url2"
 									type="url"
-									aria-label="画像URL"
+									aria-label="画像・動画のURL"
 									value={b.url}
 									onchange={(e) => patch(i, { url: e.currentTarget.value.trim() })}
 								/>
@@ -825,8 +846,8 @@
 										<input
 											class="nb-url"
 											type="url"
-											aria-label="画像URL"
-											placeholder="画像URLを貼り付け・ドロップ（https://…）"
+											aria-label="画像・動画のURL"
+											placeholder="画像・動画のURLを貼り付け・ドロップ（https://…）"
 											value={b.url}
 											onchange={(e) => patch(i, { url: e.currentTarget.value.trim() })}
 											onkeydown={(e) => onKey(i, e)}
@@ -836,7 +857,7 @@
 										<button
 											class="nb-pick"
 											type="button"
-											onclick={() => openPicker(b.id, 'image/*')}>画像を選ぶ</button
+											onclick={() => openPicker(b.id, 'image/*,video/*')}>画像・動画を選ぶ</button
 										>
 									{/if}
 								</div>
@@ -869,10 +890,24 @@
 									onfocus={() => onFocus(b.id)}
 									use:reg={b.id}
 								/>
-								{#if /^https?:\/\/\S+$/.test(b.url)}<span class="nb-card-h">{hostOf(b.url)}</span
+								{#if /^https?:\/\/\S+$/.test(b.url)}<span class="nb-card-h"
+										>{yt ? 'YouTube（記事では再生できる形で表示）' : hostOf(b.url)}</span
 									>{/if}
 							</span>
 						</div>
+						{#if yt}
+							<div class="nb-yt">
+								<iframe
+									src="https://www.youtube-nocookie.com/embed/{yt.id}{yt.start
+										? `?start=${yt.start}`
+										: ''}"
+									title="YouTube 動画"
+									allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+									referrerpolicy="strict-origin-when-cross-origin"
+									allowfullscreen
+								></iframe>
+							</div>
+						{/if}
 					{:else if b.type === 'file'}
 						<div class="nb-card" class:nb-up={!!upName}>
 							<span class="nb-card-ext" aria-hidden="true">{extOf(b.url || b.text)}</span>
@@ -1259,6 +1294,28 @@
 		display: block;
 		max-width: 100%;
 		border-radius: 4px;
+	}
+	.nb-video {
+		display: block;
+		width: 100%;
+		max-height: 60vh;
+		border-radius: 4px;
+		background: #000;
+	}
+	.nb-yt {
+		position: relative;
+		margin-top: 8px;
+		aspect-ratio: 16 / 9;
+		border-radius: 6px;
+		overflow: hidden;
+		background: #000;
+	}
+	.nb-yt iframe {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		border: 0;
 	}
 	.nb-imgph {
 		display: flex;

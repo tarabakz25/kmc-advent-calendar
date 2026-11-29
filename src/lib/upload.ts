@@ -1,5 +1,5 @@
 /**
- * エディタからの画像・ファイルのアップロード。サーバー（`/api/upload`）とブラウザで共有する。
+ * エディタからの画像・動画・ファイルのアップロード。サーバー（`/api/upload`）とブラウザで共有する。
  * 上げたものは `/uploads/{id}/{名前}` で配信され、本文にはこのパスがそのまま入る。
  */
 
@@ -16,6 +16,9 @@ export const UPLOAD_TYPES: Record<string, string> = {
 	'image/webp': 'webp',
 	'image/avif': 'avif',
 	'image/svg+xml': 'svg',
+	'video/mp4': 'mp4',
+	'video/webm': 'webm',
+	'video/quicktime': 'mov',
 	'application/pdf': 'pdf',
 	'application/zip': 'zip',
 	'text/plain': 'txt',
@@ -29,7 +32,7 @@ export const UPLOAD_TYPES: Record<string, string> = {
 	'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx'
 };
 const BY_EXT = Object.fromEntries(Object.entries(UPLOAD_TYPES).map(([m, e]) => [e, m]));
-Object.assign(BY_EXT, { jpeg: 'image/jpeg', markdown: 'text/markdown' });
+Object.assign(BY_EXT, { jpeg: 'image/jpeg', markdown: 'text/markdown', m4v: 'video/mp4' });
 
 /** ブラウザが種類を付けてこない（Finder の .md など）ときは拡張子から決める。 */
 export function mimeOf(name: string, type: string) {
@@ -50,6 +53,9 @@ export function safeName(name: string, mime: string) {
 }
 
 export const isImageMime = (m: string) => m.startsWith('image/');
+export const isVideoMime = (m: string) => m.startsWith('video/');
+/** 本文に画像ブロック（`![](…)`）として入れるもの。動画も同じ記法で、表示のときに再生できる形にする。 */
+export const isMediaMime = (m: string) => isImageMime(m) || isVideoMime(m);
 
 // ───── ブラウザ側 ─────
 
@@ -87,14 +93,20 @@ async function shrink(file: File): Promise<File> {
 	return new File([blob], file.name.replace(/\.[^.]*$/, '') + '.' + ext, { type: blob.type });
 }
 
-export type Uploaded = { url: string; name: string; image: boolean };
+/** `media`: 画像・動画（`![](…)` で入れる）。それ以外はファイルブロック。 */
+export type Uploaded = { url: string; name: string; media: boolean };
 
 /** 1ファイルを上げる。失敗したら、画面にそのまま出せる日本語のメッセージで throw する。 */
 export async function uploadFile(file: File): Promise<Uploaded> {
 	const mime = mimeOf(file.name, file.type);
 	if (!mime) throw new Error(`「${file.name}」はアップロードできない種類のファイルです`);
 	const f = isImageMime(mime) ? await shrink(file) : file;
-	if (f.size > UPLOAD_MAX) throw new Error(`「${file.name}」が大きすぎます（4MB まで）`);
+	if (f.size > UPLOAD_MAX)
+		throw new Error(
+			isVideoMime(mime)
+				? `「${file.name}」が大きすぎます（4MB まで）。長い動画は YouTube に上げて、URL を貼ってください`
+				: `「${file.name}」が大きすぎます（4MB まで）`
+		);
 	const body = new FormData();
 	body.set('file', f, f.name);
 	let res: Response;
@@ -105,7 +117,7 @@ export async function uploadFile(file: File): Promise<Uploaded> {
 	}
 	const data = await res.json().catch(() => null);
 	if (!res.ok || !data?.url) throw new Error(data?.message || 'アップロードできませんでした');
-	return { url: data.url, name: file.name, image: isImageMime(mime) };
+	return { url: data.url, name: file.name, media: isMediaMime(mime) };
 }
 
 /** ドラッグ・貼り付けで受け取った Markdown は、添付せずに本文として読み込む。 */

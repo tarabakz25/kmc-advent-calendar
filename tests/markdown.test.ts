@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { inline, parse, serialize, toView } from '../src/lib/markdown.ts';
+import { inline, parse, serialize, toView, youtubeOf } from '../src/lib/markdown.ts';
 import { mimeOf, safeName } from '../src/lib/upload.ts';
 
 const strip = (md: string) => parse(md).map(({ id: _id, ...b }) => b);
@@ -157,4 +157,47 @@ test('アップロードするファイル名を URL に入れられる形にす
 	expect(safeName('noext', 'application/pdf')).toBe('noext.pdf');
 	expect(mimeOf('memo.md', '')).toBe('text/markdown');
 	expect(mimeOf('page.html', 'text/html')).toBe('');
+});
+
+test('アップロードした動画・動画の URL は再生できる形で表示する', () => {
+	const md =
+		'![デモ](/uploads/abcDEF123_-x/demo.mp4)\n\n![](https://e.com/a.webm?x=1)\n\n![図](/uploads/abcDEF123_-x/zu.webp)';
+	expect(serialize(parse(md))).toBe(md);
+	expect(toView(parse(md)).view).toEqual([
+		{ kind: 'video', url: '/uploads/abcDEF123_-x/demo.mp4', caption: 'デモ' },
+		{ kind: 'video', url: 'https://e.com/a.webm?x=1', caption: '' },
+		{ kind: 'img', url: '/uploads/abcDEF123_-x/zu.webp', caption: '図' }
+	]);
+	expect(toView(parse('![x](javascript:a.mp4)')).view[0]).toMatchObject({ kind: 'img', url: null });
+	expect(mimeOf('clip.MOV', '')).toBe('video/quicktime');
+	expect(mimeOf('clip.mp4', 'video/mp4')).toBe('video/mp4');
+});
+
+test('YouTube の URL は埋め込みプレーヤーにする', () => {
+	const id = 'dQw4w9WgXcQ';
+	for (const u of [
+		`https://www.youtube.com/watch?v=${id}`,
+		`https://youtu.be/${id}`,
+		`https://m.youtube.com/watch?v=${id}&feature=share`,
+		`https://www.youtube.com/shorts/${id}`,
+		`https://www.youtube.com/live/${id}?si=abc`,
+		`https://www.youtube.com/embed/${id}`
+	])
+		expect(youtubeOf(u)).toEqual({ id, start: 0 });
+	expect(youtubeOf(`https://youtu.be/${id}?t=90`)).toEqual({ id, start: 90 });
+	expect(youtubeOf(`https://www.youtube.com/watch?v=${id}&t=1m30s`)).toEqual({ id, start: 90 });
+	for (const u of [
+		'https://www.youtube.com/',
+		'https://www.youtube.com/watch?v=short',
+		`https://evil.example/watch?v=${id}`,
+		`https://youtube.com.evil.example/watch?v=${id}`,
+		`javascript://youtube.com/watch?v=${id}`
+	])
+		expect(youtubeOf(u)).toBeNull();
+
+	const md = `https://youtu.be/${id}\n\nhttps://example.com/a`;
+	expect(serialize(parse(md))).toBe(md);
+	const { view } = toView(parse(md));
+	expect(view[0]).toEqual({ kind: 'youtube', id, start: 0, href: `https://youtu.be/${id}` });
+	expect(view[1]).toMatchObject({ kind: 'embed', href: 'https://example.com/a' });
 });

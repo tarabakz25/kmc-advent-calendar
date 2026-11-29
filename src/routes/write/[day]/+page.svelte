@@ -278,7 +278,7 @@
 				try {
 					const up = await uploadFile(f);
 					const name = up.name.replace(/[\]\n]/g, ' ');
-					rep = up.image ? `![](${up.url})` : `[${name}](${up.url})`;
+					rep = up.media ? `![](${up.url})` : `[${name}](${up.url})`;
 				} catch (err) {
 					flash(err instanceof Error ? err.message : 'アップロードできませんでした');
 				}

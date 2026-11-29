@@ -63,9 +63,28 @@
 				</figure>
 			{:else if compact}
 				<figure class="m-img">
-					<div class="m-imgph">画像URL（https://…）を入力すると表示されます</div>
+					<div class="m-imgph">画像・動画のURL（https://…）を入力すると表示されます</div>
 				</figure>
 			{/if}
+		{:else if x.kind === 'video'}
+			<figure class="m-img">
+				<!-- svelte-ignore a11y_media_has_caption -->
+				<video class="m-video" src={x.url} controls playsinline preload="metadata"></video>
+				{#if x.caption.trim()}<figcaption>{x.caption}</figcaption>{/if}
+			</figure>
+		{:else if x.kind === 'youtube'}
+			<figure class="m-img">
+				<div class="m-yt">
+					<iframe
+						src="https://www.youtube-nocookie.com/embed/{x.id}{x.start ? `?start=${x.start}` : ''}"
+						title="YouTube 動画"
+						loading="lazy"
+						allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+						referrerpolicy="strict-origin-when-cross-origin"
+						allowfullscreen
+					></iframe>
+				</div>
+			</figure>
 		{:else if x.kind === 'embed'}
 			{#if x.href}
 				<a class="m-embed" href={x.href} target="_blank" rel="noopener noreferrer">
@@ -224,6 +243,27 @@
 		display: block;
 		max-width: 100%;
 		border-radius: 8px;
+	}
+	.m-video {
+		display: block;
+		width: 100%;
+		max-height: 70vh;
+		border-radius: 8px;
+		background: #000;
+	}
+	.m-yt {
+		position: relative;
+		aspect-ratio: 16 / 9;
+		border-radius: 8px;
+		overflow: hidden;
+		background: #000;
+	}
+	.m-yt iframe {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		border: 0;
 	}
 	.m-img figcaption {
 		margin-top: 8px;
