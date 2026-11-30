@@ -10,8 +10,8 @@
  *   bun run slack:test --cal 2             # 2枚目のカレンダーの記事として（reminder / full / complete も --cal を使える）
  *   bun run slack:test --multi             # 同じ日に両方のカレンダーの記事が公開されたとき（1つのメッセージにまとまる）
  *
- *   bun run slack:test --kind daily --today 2026-11-26     # その日の朝の日次メッセージ（サンプルの予約で）
- *   bun run slack:test --kind daily --today 2026-12-05     # 1枚目は奇数日、2枚目は3の倍数の日が埋まったサンプル
+ *   bun run slack:test --kind daily --today 2026-11-26     # その日の日次メッセージ（サンプルの予約で）
+ *   bun run slack:test --kind daily --today 2026-12-05     # 1枚目は奇数日、2枚目は3の倍数の日が埋まったサンプル（今日の枠は公開済み扱い）
  *   bun run slack:test --kind reminder --days-left 3       # URL 未登録リマインド（DM の文面。チャンネルに投稿）
  *   bun run slack:test --kind full                         # 全枠が埋まったお知らせ（サンプル25枠）
  *   bun run slack:test --kind full --cal 2                 # 2枚目のカレンダーが埋まったとき
@@ -24,7 +24,7 @@
  * 文面は src/lib/server/slack-templates.ts で変える。
  */
 import { parseArgs } from 'node:util';
-import { CALENDARS, GENRES, todayInJst } from '../src/lib/calendar.ts';
+import { CALENDARS, dayOffset, GENRES, todayInJst } from '../src/lib/calendar.ts';
 import {
 	completeMessageOf,
 	dailyMessageOf,
@@ -109,7 +109,16 @@ if (opts.kind === 'published') {
 	);
 } else if (opts.kind === 'daily') {
 	const today = opts.today ?? todayInJst();
-	const daily = dailyMessageOf(sampleReservations, today, origin);
+	// サンプルの予約のうち今日の枠は、URL が登録済み（公開済み）として扱う。
+	const todayDay = 1 - dayOffset(1, today);
+	const published = sampleReservations
+		.filter((r) => r.day === todayDay)
+		.map((r) => ({
+			...r,
+			url: `https://zenn.dev/example/articles/sample-${r.cal}-${r.day}`,
+			genre: null
+		}));
+	const daily = dailyMessageOf(sampleReservations, today, origin, published);
 	if (!daily) {
 		console.error(
 			`${today} は日次メッセージを投稿しない日です（開始の5日前・前日以外の開始前か、最終日以降）。--today で日付を指定してください`

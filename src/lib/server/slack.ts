@@ -1,8 +1,9 @@
 /**
  * Slack に投稿する処理。
  *
- * - notifyPublished: その日の記事が公開されたらチャンネルに投稿する。
- * - notifyDaily: 毎朝チャンネルに「開始まであと N 日」「明日は〇〇さん」と空き枠の募集を投稿する。
+ * - notifyDaily: 毎日 SLACK_POST_HOUR 時にチャンネルに投稿する。開始前は「開始まであと N 日」と空き枠の募集、
+ *   期間中は「今日公開された記事」と「明日の予告」を1つのメッセージにまとめる（先頭に @here）。
+ * - notifyPublished: 日次メッセージの後や公開日より後に URL が登録された記事を、遅れてチャンネルに投稿する。
  * - notifyReminders: 担当日の3日前・前日に URL が未登録なら本人に DM する。
  * - notifyFull: カレンダーの全枠が予約で埋まったらチャンネルに投稿する（ラインナップはスレッドへ）。
  * - notifyComplete: 最終日の翌日以降、カレンダーの全日程の記事が出揃ったらチャンネルに投稿する。
@@ -54,7 +55,7 @@ export function slackConfigFrom(env: Record<string, string | undefined>): SlackC
 		token,
 		channel,
 		origin: get('ORIGIN')?.replace(/\/$/, ''),
-		postHour: Number(get('SLACK_POST_HOUR') ?? 8)
+		postHour: Number(get('SLACK_POST_HOUR') ?? 13)
 	};
 }
 
@@ -253,6 +254,8 @@ function isPostTime(config: SlackConfig, now: Date) {
 
 /**
  * 公開日を迎えていて、まだ投稿していない記事を投稿する。投稿した記事の数を返す。
+ * 今日の記事は日次メッセージ（notifyDaily）に載せるので、ここで投稿するのは
+ * 日次メッセージの後に URL が登録された記事と、公開日より後に URL が登録された記事だけ。
  * 同じ日の記事がまとめて見つかったら（カレンダーが複数あるとき）、1つのメッセージにまとめる。
  * 二重投稿は entry.slack_notified_at で防ぐ（同時に呼ばれても1回だけ）。
  */
@@ -286,7 +289,18 @@ export async function notifyPublished(db: Db, config: SlackConfig, now = new Dat
 		)
 		.orderBy(asc(entry.day), asc(entry.cal));
 
-	const byDay = Map.groupBy(rows, (r) => r.day);
+	// 今日の記事は日次メッセージにまとめて載せるので、日次メッセージを送るまでは投稿しない。
+	const phase = phaseOf(today);
+	let targets = rows;
+	if (phase.kind === 'running' && rows.some((r) => r.day === phase.day)) {
+		const sent = await db
+			.select({ key: slackLog.key })
+			.from(slackLog)
+			.where(eq(slackLog.key, dailyKey(today)));
+		if (sent.length === 0) targets = rows.filter((r) => r.day !== phase.day);
+	}
+
+	const byDay = Map.groupBy(targets, (r) => r.day);
 	let posted = 0;
 	for (const [day, group] of byDay) {
 		// 先に「投稿済み」を取ってから投稿する。取れなかった記事は他のプロセスが投稿済み。
@@ -341,76 +355,107 @@ const shortDate = (day: number) => `12/${day}(${weekdayOf(day)})`;
 export type Reservation = { cal: number; day: number; title: string; author: string };
 
 /**
- * 毎朝の日次メッセージを作る。投稿しない日（カウントダウン前・最終日以降）は null。
- * - 開始前: 開始まであと N 日（COUNTDOWN_DAYS_BEFORE の日だけ）
- * - 期間中（最終日の前日まで）: 明日の予告
- * どちらも、今日以降で空いている日があれば募集を添える。
+ * 日次メッセージを作る。投稿しない日（カウントダウンの日以外の開始前・最終日の翌日以降）は null。
+ * - 開始前: 開始まであと N 日（COUNTDOWN_DAYS_BEFORE の日だけ）と空き枠の募集
+ * - 期間中: 今日公開された記事（`published`）と明日の予告を1つのメッセージにまとめる
+ *   （最終日は明日の予告なし。最終日に公開された記事もなければ null）
  */
-export function dailyMessageOf(reservations: Reservation[], today: string, origin?: string) {
+export function dailyMessageOf(
+	reservations: Reservation[],
+	today: string,
+	origin?: string,
+	published: Article[] = []
+) {
 	const t = SLACK_TEMPLATES.daily;
 	const phase = phaseOf(today);
 	const base = { year: String(CALENDAR_YEAR), calendar: calendarUrl(origin) };
 
-	let headline: string;
-	/** 明日の枠が2つ以上埋まっているときの一覧。 */
-	let lineup = '';
+	/** 各セクション（太字の見出し＋本文）。見出しは1行まるごと太字にする（全角文字の直前・直後の * は効かないため）。 */
+	const sections: { headline: string; body?: string; plain?: string }[] = [];
 	if (phase.kind === 'before') {
 		if (!(COUNTDOWN_DAYS_BEFORE as readonly number[]).includes(phase.daysToStart)) return null;
-		headline = fill(phase.daysToStart === 1 ? t.countdownTomorrow : t.countdown, {
-			...base,
-			daysLeft: String(phase.daysToStart)
+		// 開始日以降で空いている日を、カレンダーごとに数える。
+		const openLines = CAL_LIST.flatMap((cal) => {
+			const taken = new Set(reservations.filter((r) => r.cal === cal).map((r) => r.day));
+			const open = Array.from({ length: DAYS }, (_, i) => i + 1).filter((day) => !taken.has(day));
+			if (open.length === 0) return [];
+			const vars = {
+				count: String(open.length),
+				days: open.map(shortDate).join('、'),
+				calName: calNameOf(cal)
+			};
+			return [fill(CALENDARS > 1 ? t.openSlotsCal : t.openSlots, vars)];
 		});
-	} else if (phase.kind === 'running' && phase.day < DAYS) {
-		const day = phase.day + 1;
-		const rs = reservations.filter((r) => r.day === day).sort((a, b) => a.cal - b.cal);
-		const vars = { ...base, day: String(day), weekday: weekdayOf(day) };
-		if (rs.length === 0) {
-			headline = fill(t.tomorrowOpen, vars);
-		} else if (rs.length === 1) {
-			headline = fill(t.tomorrow, {
-				...vars,
-				title: escape(rs[0].title),
-				author: escape(rs[0].author)
+		sections.push({
+			headline: fill(phase.daysToStart === 1 ? t.countdownTomorrow : t.countdown, {
+				...base,
+				daysLeft: String(phase.daysToStart)
+			}),
+			body: openLines.length ? openLines.join('\n') : t.full
+		});
+	} else if (phase.kind === 'running') {
+		// 今日公開された記事。
+		const articles = published.filter((a) => a.day === phase.day).sort((a, b) => a.cal - b.cal);
+		if (articles.length > 0) {
+			const vars = { ...base, day: String(phase.day), weekday: weekdayOf(phase.day) };
+			const item = (a: Article, md: boolean) =>
+				fill(t.todayItem, {
+					...vars,
+					url: absoluteUrl(a.url, origin),
+					title: md ? escape(a.title) : a.title,
+					author: md ? escape(a.author) : a.author,
+					calName: calNameOf(a.cal)
+				});
+			sections.push({
+				headline: fill(t.today, vars),
+				body: articles.map((a) => item(a, true)).join('\n'),
+				plain: articles
+					.map((a) => `${a.title} ${absoluteUrl(a.url, origin)} by ${a.author}`)
+					.join('\n')
 			});
-		} else {
-			headline = fill(t.tomorrowMany, { ...vars, count: String(rs.length) });
-			lineup = rs
-				.map((r) =>
-					fill(t.tomorrowItem, {
-						title: escape(r.title),
-						author: escape(r.author),
-						calName: calNameOf(r.cal)
-					})
-				)
-				.join('\n');
 		}
-	} else {
-		return null;
+
+		// 明日の予告（最終日はなし）。
+		if (phase.day < DAYS) {
+			const day = phase.day + 1;
+			const rs = reservations.filter((r) => r.day === day).sort((a, b) => a.cal - b.cal);
+			const vars = { ...base, day: String(day), weekday: weekdayOf(day) };
+			if (rs.length === 0) {
+				sections.push({ headline: fill(t.tomorrowOpen, vars) });
+			} else {
+				const item = (r: Reservation, md: boolean) =>
+					fill(t.tomorrowItem, {
+						...vars,
+						title: md ? escape(r.title) : r.title,
+						author: md ? escape(r.author) : r.author,
+						calName: calNameOf(r.cal)
+					});
+				sections.push({
+					headline: fill(t.tomorrow, { ...vars, count: String(rs.length) }),
+					body: rs.map((r) => item(r, true)).join('\n'),
+					plain: rs.map((r) => item(r, false)).join('\n')
+				});
+			}
+		}
 	}
+	if (sections.length === 0) return null;
 
-	// 明日以降の空き枠を、カレンダーごとに数える。
-	const openLines = CAL_LIST.flatMap((cal) => {
-		const taken = new Set(reservations.filter((r) => r.cal === cal).map((r) => r.day));
-		const open = Array.from({ length: DAYS }, (_, i) => i + 1).filter(
-			(day) => !taken.has(day) && dayOffset(day, today) > 0
-		);
-		if (open.length === 0) return [];
-		const vars = {
-			count: String(open.length),
-			days: open.map(shortDate).join('、'),
-			calName: calNameOf(cal)
-		};
-		return [fill(CALENDARS > 1 ? t.openSlotsCal : t.openSlots, vars)];
-	});
-	const slots = openLines.length ? openLines.join('\n') : phase.kind === 'before' ? t.full : '';
-
+	const mention = t.mention ? `${t.mention} ` : '';
 	return {
-		text: [headline, lineup, slots].filter(Boolean).join('\n'),
+		text:
+			mention +
+			sections
+				.map((sec) => [sec.headline, sec.plain ?? sec.body].filter(Boolean).join('\n'))
+				.join('\n\n'),
+		unfurl_links: false,
 		blocks: [
-			// 見出しは公開のお知らせと同じく、1行まるごと太字にする（全角文字の直前・直後の * は効かないため）。
-			{ type: 'section', text: { type: 'mrkdwn', text: `*${headline}*` } },
-			...(lineup ? [{ type: 'section', text: { type: 'mrkdwn', text: lineup } }] : []),
-			...(slots ? [{ type: 'section', text: { type: 'mrkdwn', text: slots } }] : []),
+			...sections.map((sec, i) => ({
+				type: 'section',
+				text: {
+					type: 'mrkdwn',
+					text: `${i === 0 ? mention : ''}*${sec.headline}*${sec.body ? `\n${sec.body}` : ''}`
+				}
+			})),
 			...(base.calendar
 				? [{ type: 'context', elements: [{ type: 'mrkdwn', text: fill(t.footer, base) }] }]
 				: [])
@@ -609,27 +654,77 @@ async function unclaim(db: Db, key: string) {
 	await db.delete(slackLog).where(eq(slackLog.key, key));
 }
 
-/** 今日の日次メッセージを（まだなら）チャンネルに投稿する。投稿したら true。 */
+/** その日の日次メッセージの slack_log のキー。 */
+const dailyKey = (today: string) => `daily:${today}`;
+
+/**
+ * 今日の日次メッセージを（まだなら）チャンネルに投稿する。投稿したら true。
+ * 期間中は、今日の記事で URL が登録済みのものをこのメッセージに載せて「投稿済み」にする
+ * （notifyPublished で別に投稿しない）。
+ */
 export async function notifyDaily(db: Db, config: SlackConfig, now = new Date()) {
 	if (!isPostTime(config, now)) return false;
 	const today = todayInJst(now);
+	const phase = phaseOf(today);
 
-	const reservations = await db
-		.select({ cal: entry.cal, day: entry.day, title: entry.title, author: user.name })
-		.from(entry)
-		.innerJoin(user, eq(entry.userId, user.id))
-		.where(eq(entry.year, CALENDAR_YEAR));
-
-	const message = dailyMessageOf(reservations, today, config.origin);
-	if (!message) return false;
-
-	const key = `daily:${today}`;
+	// 先に「今日の分は送った」ことにする。メッセージが無い日（最終日に記事が無いなど）もそのまま残し、
+	// それ以降に URL が登録された今日の記事は notifyPublished が投稿する。
+	const key = dailyKey(today);
 	if (!(await claim(db, key))) return false;
+
+	/** このメッセージに載せるために「投稿済み」にした記事の ID。失敗したら戻す。 */
+	let claimedIds: number[] = [];
 	try {
+		const reservations = await db
+			.select({ cal: entry.cal, day: entry.day, title: entry.title, author: user.name })
+			.from(entry)
+			.innerJoin(user, eq(entry.userId, user.id))
+			.where(eq(entry.year, CALENDAR_YEAR));
+
+		let published: Article[] = [];
+		if (phase.kind === 'running') {
+			const claimed = await db
+				.update(entry)
+				.set({ slackNotifiedAt: new Date() })
+				.where(
+					and(
+						eq(entry.year, CALENDAR_YEAR),
+						eq(entry.day, phase.day),
+						isNotNull(entry.url),
+						isNull(entry.slackNotifiedAt)
+					)
+				)
+				.returning({ id: entry.id });
+			claimedIds = claimed.map((c) => c.id);
+			if (claimedIds.length > 0) {
+				const rows = await db
+					.select({
+						cal: entry.cal,
+						day: entry.day,
+						title: entry.title,
+						url: entry.url,
+						genre: entry.genre,
+						author: user.name
+					})
+					.from(entry)
+					.innerJoin(user, eq(entry.userId, user.id))
+					.where(inArray(entry.id, claimedIds));
+				published = rows.map((r) => ({ ...r, url: r.url! }));
+			}
+		}
+
+		const message = dailyMessageOf(reservations, today, config.origin, published);
+		if (!message) return false;
 		await postMessage(config, message);
-		console.log(`[slack] ${today} の日次メッセージを投稿しました`);
+		console.log(
+			`[slack] ${today} の日次メッセージを投稿しました${published.length ? `（${published.map((r) => `「${r.title}」`).join('')}）` : ''}`
+		);
 		return true;
 	} catch (err) {
+		// 失敗したら戻して、次の確認で再挑戦する。
+		if (claimedIds.length > 0) {
+			await db.update(entry).set({ slackNotifiedAt: null }).where(inArray(entry.id, claimedIds));
+		}
 		await unclaim(db, key);
 		throw err;
 	}
@@ -787,8 +882,9 @@ export async function notifyAll(db: Db, config: SlackConfig, now = new Date()) {
 		}
 	};
 	return {
-		published: await run('published', () => notifyPublished(db, config, now)),
+		// 日次メッセージが今日の記事をまとめて載せるので、公開のお知らせより先に送る。
 		daily: await run('daily', () => notifyDaily(db, config, now)),
+		published: await run('published', () => notifyPublished(db, config, now)),
 		reminders: await run('reminders', () => notifyReminders(db, config, now)),
 		full: await run('full', () => notifyFull(db, config, now)),
 		complete: await run('complete', () => notifyComplete(db, config, now))

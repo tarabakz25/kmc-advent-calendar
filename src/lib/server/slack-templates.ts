@@ -1,6 +1,6 @@
 /**
  * Slack に投稿するメッセージの文面（テンプレート）。
- * 公開のお知らせ（published）・毎朝の日次投稿（daily）・URL 未登録のリマインド（reminder）・
+ * 公開のお知らせ（published）・日次投稿（daily）・URL 未登録のリマインド（reminder）・
  * 全枠が埋まったお知らせ（full）・コンプリートのお知らせ（complete）がある。
  * 文言を変えたいときはこのファイルだけ編集すればよい。
  *
@@ -25,8 +25,10 @@
  */
 export const SLACK_TEMPLATES = {
 	/**
-	 * 公開日を迎えた記事のお知らせ。同じ日の記事が同時に公開されたら（カレンダーが複数あるとき）、
-	 * 1つのメッセージに記事を並べる。title と meta は記事ごとに繰り返す。
+	 * 日次メッセージ（下の daily）の後に URL が登録された記事や、登録が遅れた記事のお知らせ。
+	 * その日の記事は基本的に daily にまとめて載るので、こちらは遅れて公開された分だけ。
+	 * 同じ日の記事が同時に見つかったら（カレンダーが複数あるとき）、1つのメッセージに並べる。
+	 * title と meta は記事ごとに繰り返す。
 	 */
 	published: {
 		/** 一番上の見出し（太字で表示）。 */
@@ -45,36 +47,41 @@ export const SLACK_TEMPLATES = {
 	},
 
 	/**
-	 * チャンネルに投稿する日次メッセージ。開始の5日前・前日はカウントダウン、期間中は毎朝明日の予告。
+	 * チャンネルに投稿する日次メッセージ（SLACK_POST_HOUR 時に1回）。
+	 * 開始前（5日前・前日）はカウントダウンと空き枠の募集。
+	 * 期間中は「今日公開された記事」と「明日の予告」を1つのメッセージにまとめる。
 	 * 使える置き換え（上の一覧に加えて）:
 	 *   {daysLeft}  開始までの日数            例: 12
 	 *   {days}      空いている日の一覧        例: 12/3(木)、12/5(土)
-	 *   {count}     空いている日の数          例: 2
-	 * 明日の予告（tomorrow / tomorrowOpen / tomorrowMany）では {day} {weekday} {title} {author} は明日の枠のもの。
-	 * カレンダーが複数あるとき、明日の枠が2つ以上埋まっていれば tomorrowMany に tomorrowItem を並べ、
-	 * 空き枠の募集はカレンダーごとに openSlotsCal で1行ずつ出す。
+	 *   {count}     空いている日の数 / 明日の記事の数  例: 2
+	 * today / todayItem の {day} {weekday} は今日、tomorrow / tomorrowItem / tomorrowOpen では明日のもの。
+	 * todayItem では {title} {url} {author} {calName} がその記事、tomorrowItem では {title} {author} {calName} がその枠のもの。
 	 */
 	daily: {
+		/** メッセージの先頭に付けるメンション。空にすると付けない（<!here> で @here、<!channel> で @channel）。 */
+		mention: '<!here>',
 		/** 開始前の見出し（5日前）。 */
 		countdown: ':christmas_tree: KMC Advent Calendar {year} 開始まであと {daysLeft}日！',
 		/** 開始前日の見出し。 */
 		countdownTomorrow: ':christmas_tree: KMC Advent Calendar {year} いよいよ明日から開始です！',
-		/** 期間中、明日の枠が予約済みのときの見出し。 */
-		tomorrow: ':calendar: 明日 12月{day}日({weekday}) は {author} さんの「{title}」です！',
-		/** 期間中、明日の枠が2つ以上埋まっているときの見出し（{count} は記事の数）。 */
-		tomorrowMany: ':calendar: 明日 12月{day}日({weekday}) は {count} 本の記事が公開されます！',
-		/** tomorrowMany の下に並べる1行。 */
-		tomorrowItem: '• {author} さんの「{title}」（{calName}）',
-		/** 期間中、明日の枠が空いているときの見出し。 */
-		tomorrowOpen: ':calendar: 明日 12月{day}日({weekday}) の枠がまだ空いています！',
-		/** 明日より後に空き枠があるときの募集。 */
+		/** 開始前、空き枠があるときの募集。 */
 		openSlots: ':raising_hand: まだ空いている日（{count}枠）: {days}',
-		/** カレンダーが複数あるときの募集（カレンダーごとに1行）。 */
+		/** 開始前、カレンダーが複数あるときの募集（カレンダーごとに1行）。 */
 		openSlotsCal: ':raising_hand: {calName}でまだ空いている日（{count}枠）: {days}',
 		/** 開始前に全枠が埋まったとき。 */
 		full: ':tada: 全枠が埋まりました！',
+		/** 期間中、今日公開された記事があるときの見出し（太字で表示）。 */
+		today: ':christmas_tree: KMC Advent Calendar {year}　{day}日目の記事が公開されました！',
+		/** today の下に並べる1行（記事ごと）。 */
+		todayItem: '<{url}|{title}> by {author}',
+		/** 期間中、明日の枠が予約済みのときの見出し（太字で表示）。 */
+		tomorrow: '明日 12月{day}日({weekday}) は {count} 本の記事が公開されます！',
+		/** tomorrow の下に並べる1行（枠ごと）。 */
+		tomorrowItem: '{title} by {author}',
+		/** 期間中、明日の枠が空いているときの見出し（太字で表示）。 */
+		tomorrowOpen: '明日 12月{day}日({weekday}) の枠はまだ空いています！',
 		/** 一番下のリンク。{calendar} が空なら表示しない。 */
-		footer: '<{calendar}|カレンダーを見る・予約する>'
+		footer: '<{calendar}|カレンダーを見る>'
 	},
 
 	/**

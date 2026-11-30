@@ -27,7 +27,7 @@ export const variables = defineEnvVars({
 	},
 	SLACK_CHANNEL_ID: { description: 'Slack の投稿先チャンネルID (C...)。', schema: optional },
 	SLACK_POST_HOUR: {
-		description: 'この時刻(JST)より前は Slack に投稿しない。既定 8。',
+		description: 'この時刻(JST)より前は Slack に投稿しない。既定 13。',
 		schema: optional
 	},
 	CRON_SECRET: {
