@@ -313,29 +313,24 @@
 		const a = el.selectionStart ?? 0;
 		const z = el.selectionEnd ?? 0;
 
-		// ⌘/Ctrl + B・I・K、⌘/Ctrl + Shift + X で選んだ文字を囲む。
+		// ⌘/Ctrl + B・I・E・K、⌘/Ctrl + Shift + X で選んだ文字を囲む（もう囲んであれば外す）。
 		if ((e.metaKey || e.ctrlKey) && isTextType(b.type)) {
 			const k = e.key.toLowerCase();
-			const w: [string, string, string] | null =
+			const f: FmtKey | null =
 				k === 'b'
-					? ['**', '**', '太字']
+					? 'b'
 					: k === 'i'
-						? ['*', '*', '斜体']
-						: k === 'k'
-							? ['[', '](https://)', 'リンク']
-							: k === 'x' && e.shiftKey
-								? ['~~', '~~', '取り消し線']
-								: null;
-			if (w) {
+						? 'i'
+						: k === 'e'
+							? 'c'
+							: k === 'k'
+								? 'link'
+								: k === 'x' && e.shiftKey
+									? 's'
+									: null;
+			if (f) {
 				e.preventDefault();
-				const picked = b.text.slice(a, z) || w[2];
-				const p0 = a + w[0].length;
-				patch(i, { text: b.text.slice(0, a) + w[0] + picked + w[1] + b.text.slice(z) });
-				tick().then(() => {
-					const e2 = els.get(b.id);
-					e2?.focus();
-					e2?.setSelectionRange(p0, p0 + picked.length);
-				});
+				format(i, f);
 				return;
 			}
 		}
@@ -422,6 +417,187 @@
 			if (focusNear(i, 1, 0)) e.preventDefault();
 		}
 	}
+
+	// ───── 文字の書式（選んだ文字の上に出すメニュー） ─────
+
+	type FmtKey = 'b' | 'i' | 's' | 'c' | 'link';
+	// [前, 後, 何も選んでいないときに入れる文字, 名前, ショートカット]
+	const FMT: Record<FmtKey, [string, string, string, string, string]> = {
+		b: ['**', '**', '太字', '太字', '⌘B'],
+		i: ['*', '*', '斜体', '斜体', '⌘I'],
+		s: ['~~', '~~', '取り消し線', '取り消し線', '⌘⇧X'],
+		c: ['`', '`', 'コード', 'コード', '⌘E'],
+		link: ['[', '](https://)', 'リンク', 'リンク', '⌘K']
+	};
+	const FMT_KEYS: FmtKey[] = ['b', 'i', 's', 'c', 'link'];
+
+	/**
+	 * 選んだ範囲がその書式で囲まれているか。外側に記号があれば 'out'、記号ごと選んでいれば 'in'。
+	 * 太字と斜体は、選択の両側に並ぶ `*` の数で見る（`***太字の斜体***` は 3 つ）。
+	 * 2 つ以上なら太字、奇数なら斜体。外すときは選択のすぐ隣の記号を消す。
+	 */
+	function wrappedBy(t: string, a: number, z: number, k: FmtKey): 'out' | 'in' | null {
+		if (k === 'link' || a === z) return null;
+		if (k === 'b' || k === 'i') {
+			const has = (n: number) => (k === 'b' ? n >= 2 : n % 2 === 1);
+			let l = 0;
+			let r = 0;
+			while (t[a - 1 - l] === '*') l++;
+			while (t[z + r] === '*') r++;
+			if (has(Math.min(l, r))) return 'out';
+			l = r = 0;
+			while (a + l < z && t[a + l] === '*') l++;
+			while (z - 1 - r >= a + l && t[z - 1 - r] === '*') r++;
+			// 中身が残るときだけ（`****` だけを選んだときは囲みとみなさない）
+			if (a + l < z - r && has(Math.min(l, r))) return 'in';
+			return null;
+		}
+		const [o, c] = FMT[k];
+		if (t.slice(a - o.length, a) === o && t.slice(z, z + c.length) === c) return 'out';
+		if (
+			z - a > o.length + c.length &&
+			t.slice(a, a + o.length) === o &&
+			t.slice(z - c.length, z) === c
+		)
+			return 'in';
+		return null;
+	}
+
+	/** 選んだ文字に書式を付ける（付いていれば外す）。リンクは URL の部分を選んだ状態にする。 */
+	function format(i: number, k: FmtKey) {
+		const b = blocks[i];
+		const el = els.get(b.id);
+		if (!b || !el || !isTextType(b.type)) return;
+		const t = b.text;
+		const a = el.selectionStart ?? t.length;
+		const z = el.selectionEnd ?? a;
+		const [o, c, ph] = FMT[k];
+		const w = wrappedBy(t, a, z, k);
+		let text: string;
+		let sel: [number, number];
+		if (w === 'out') {
+			text = t.slice(0, a - o.length) + t.slice(a, z) + t.slice(z + c.length);
+			sel = [a - o.length, z - o.length];
+		} else if (w === 'in') {
+			text = t.slice(0, a) + t.slice(a + o.length, z - c.length) + t.slice(z);
+			sel = [a, z - o.length - c.length];
+		} else {
+			const picked = t.slice(a, z) || ph;
+			text = t.slice(0, a) + o + picked + c + t.slice(z);
+			const p0 = a + o.length;
+			sel =
+				k === 'link' ? [p0 + picked.length + 2, p0 + picked.length + 10] : [p0, p0 + picked.length];
+		}
+		patch(i, { text });
+		tick().then(() => {
+			const e2 = els.get(b.id) as HTMLTextAreaElement | undefined;
+			if (!e2) return;
+			e2.focus();
+			e2.setSelectionRange(...sel);
+			fit(e2);
+			showFmt(b.id);
+		});
+	}
+
+	/** 書式メニュー。x・y は画面上の位置（選択範囲の上の中央）。 */
+	let fmt = $state<{ id: number; x: number; y: number; below: boolean; on: FmtKey[] } | null>(null);
+
+	/** テキストエリアの中の、pos 文字目の画面上の位置（同じ組み方の見えない div で測る）。 */
+	function caretAt(el: HTMLTextAreaElement, pos: number) {
+		const cs = getComputedStyle(el);
+		const div = document.createElement('div');
+		const keys = [
+			'boxSizing',
+			'width',
+			'paddingTop',
+			'paddingRight',
+			'paddingBottom',
+			'paddingLeft',
+			'borderTopWidth',
+			'borderRightWidth',
+			'borderBottomWidth',
+			'borderLeftWidth',
+			'fontFamily',
+			'fontSize',
+			'fontWeight',
+			'fontStyle',
+			'letterSpacing',
+			'lineHeight',
+			'textTransform',
+			'wordSpacing',
+			'textIndent',
+			'tabSize',
+			'textAlign',
+			'wordBreak',
+			'overflowWrap',
+			'fontFeatureSettings'
+		] as const;
+		for (const k of keys) div.style[k] = cs[k];
+		Object.assign(div.style, {
+			position: 'absolute',
+			visibility: 'hidden',
+			whiteSpace: 'pre-wrap',
+			top: '0',
+			left: '-9999px'
+		});
+		div.textContent = el.value.slice(0, pos);
+		const span = document.createElement('span');
+		span.textContent = el.value.slice(pos) || '.';
+		div.appendChild(span);
+		document.body.appendChild(div);
+		const r = el.getBoundingClientRect();
+		const at = { x: r.left + span.offsetLeft, y: r.top + span.offsetTop - el.scrollTop };
+		div.remove();
+		return { ...at, lh: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.6 };
+	}
+
+	/** 文字を選んでいれば、そのブロックの書式メニューを出す（選んでいなければ閉じる）。 */
+	function showFmt(id: number) {
+		const b = blocks.find((x) => x.id === id);
+		const el = els.get(id);
+		if (
+			!b ||
+			!el ||
+			el.tagName !== 'TEXTAREA' ||
+			!isTextType(b.type) ||
+			document.activeElement !== el
+		) {
+			if (fmt?.id === id) fmt = null;
+			return;
+		}
+		const a = el.selectionStart ?? 0;
+		const z = el.selectionEnd ?? 0;
+		if (a === z || (slash && slash.id === id)) {
+			fmt = null;
+			return;
+		}
+		const ta = el as HTMLTextAreaElement;
+		const s0 = caretAt(ta, a);
+		const s1 = caretAt(ta, z);
+		const one = Math.abs(s0.y - s1.y) < 2;
+		const x = one ? (s0.x + s1.x) / 2 : ta.getBoundingClientRect().left + ta.clientWidth / 2;
+		const below = s0.y < 120;
+		fmt = {
+			id,
+			x: Math.max(130, Math.min(window.innerWidth - 130, x)),
+			y: below ? s1.y + s1.lh + 8 : s0.y - 8,
+			below,
+			on: FMT_KEYS.filter((k) => wrappedBy(b.text, a, z, k))
+		};
+	}
+
+	$effect(() => {
+		if (!fmt) return;
+		const id = fmt.id;
+		// スクロール・リサイズで位置を合わせ直す。
+		const re = () => showFmt(id);
+		window.addEventListener('scroll', re, true);
+		window.addEventListener('resize', re);
+		return () => {
+			window.removeEventListener('scroll', re, true);
+			window.removeEventListener('resize', re);
+		};
+	});
 
 	function onFocus(id: number) {
 		if (slash && slash.id !== id) slash = null;
@@ -762,6 +938,10 @@
 								oninput={(e) => onText(i, e)}
 								onkeydown={(e) => onKey(i, e)}
 								onfocus={() => onFocus(b.id)}
+								onselect={() => showFmt(b.id)}
+								onmouseup={() => setTimeout(() => showFmt(b.id))}
+								onkeyup={() => showFmt(b.id)}
+								onblur={() => fmt?.id === b.id && (fmt = null)}
 								use:reg={b.id}></textarea>
 							{#if b.type === 'quote'}
 								<input
@@ -1102,6 +1282,53 @@
 			>クリックしてブロックを追加
 		</button>
 	</div>
+	{#if fmt}
+		{@const fi = blocks.findIndex((x) => x.id === fmt!.id)}
+		<!-- mousedown を止めて、テキストエリアの選択を保ったまま押せるようにする -->
+		<div
+			class="fmt"
+			class:fmt-below={fmt.below}
+			style="left: {fmt.x}px; top: {fmt.y}px"
+			role="toolbar"
+			aria-label="文字の書式"
+			tabindex="-1"
+			onmousedown={(e) => e.preventDefault()}
+		>
+			{#each FMT_KEYS as k (k)}
+				<button
+					type="button"
+					class="fmt-b fmt-{k}"
+					class:fmt-on={fmt.on.includes(k)}
+					aria-pressed={fmt.on.includes(k)}
+					title="{FMT[k][3]}（{FMT[k][4]}）"
+					aria-label={FMT[k][3]}
+					onclick={() => fi >= 0 && format(fi, k)}
+				>
+					{#if k === 'b'}B{:else if k === 'i'}<i>I</i>{:else if k === 's'}<s>S</s
+						>{:else if k === 'c'}<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"></path></svg
+						>{:else}<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							aria-hidden="true"
+							><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"></path><path
+								d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"
+							></path></svg
+						>{/if}
+				</button>
+			{/each}
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -1117,6 +1344,51 @@
 	}
 	.nd {
 		padding: 32px 28px 48px 4px;
+	}
+	.fmt {
+		position: fixed;
+		z-index: 60;
+		display: flex;
+		gap: 2px;
+		padding: 4px;
+		border-radius: 8px;
+		background: #1e1b17;
+		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+		transform: translate(-50%, -100%);
+		animation: fmt-in 0.12s ease-out;
+	}
+	.fmt-below {
+		transform: translate(-50%, 0);
+	}
+	@keyframes fmt-in {
+		from {
+			opacity: 0;
+		}
+	}
+	.fmt-b {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 32px;
+		height: 30px;
+		padding: 0 6px;
+		border-radius: 5px;
+		color: #efe9df;
+		font-size: 15px;
+		font-weight: 700;
+		line-height: 1;
+		font-family: Georgia, 'Times New Roman', serif;
+	}
+	.fmt-b:hover {
+		background: rgba(255, 255, 255, 0.12);
+	}
+	.fmt-on {
+		color: #f5c542;
+		background: rgba(255, 255, 255, 0.08);
+	}
+	.fmt-b i {
+		font-style: italic;
+		font-weight: 600;
 	}
 	.nd-in {
 		max-width: 720px;
