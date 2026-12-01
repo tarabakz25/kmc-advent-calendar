@@ -5,6 +5,7 @@
 	import { CALENDAR_YEAR, CALENDARS, calName, GENRES, genreOf, isLocked, isPostPath, TITLE_MAX, weekdayOf, withCal, type PublicEntry } from '#lib/calendar.ts';
 	import { colorOf, colorValues, pad, STATUS_LABEL, statusOf, weekdayEn } from '#lib/design.ts';
 	import Avatar from './Avatar.svelte';
+	import CommentFlow from './CommentFlow.svelte';
 
 	let {
 		cal = 1,
@@ -122,6 +123,11 @@
 			</span>
 		{/if}
 	</div>
+
+	{#if readable && entry?.url && isPostPath(entry.url) && !editing}
+		<!-- サイト内で書いた記事には、コメントを右から左へ流す。 -->
+		<CommentFlow {cal} {day} href={entry.url} />
+	{/if}
 
 	{#if editing && entry?.mine}
 		<form
