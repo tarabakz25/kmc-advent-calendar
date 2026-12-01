@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
-	import { CALENDARS, calName, genreOf } from '#lib/calendar.ts';
+	import { CALENDARS, calName, genreOf, withCal } from '#lib/calendar.ts';
 	import { pad, weekdayEn } from '#lib/design.ts';
 	import { parse, toView } from '#lib/markdown.ts';
 	import Avatar from '#lib/components/Avatar.svelte';
@@ -8,12 +9,35 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 
 	const post = $derived(data.post);
 	const g = $derived(genreOf(post.genre));
 	const pv = $derived(toView(parse(post.body)));
 	const q = $derived(page.url.search);
+
+	/** フォームの送信先（`?/comment`）でも `?cal=` などを残す。送信後の URL に残る `/comment` は外す。 */
+	const keep = $derived(
+		[...page.url.searchParams]
+			.filter(([k]) => !k.startsWith('/'))
+			.map(([k, v]) => `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+			.join('')
+	);
+	const action = (name: string) => `?/${name}${keep}`;
+	const loginHref = $derived(
+		`/login?redirectTo=${encodeURIComponent(withCal(`/posts/${post.day}`, post.cal))}`
+	);
+
+	const comments = $derived(data.comments);
+	let draft = $state('');
+	let sending = $state(false);
+	const fmt = new Intl.DateTimeFormat('ja-JP', {
+		timeZone: 'Asia/Tokyo',
+		month: 'numeric',
+		day: 'numeric',
+		hour: '2-digit',
+		minute: '2-digit'
+	});
 
 	let toast = $state('');
 	let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -70,7 +94,9 @@
 		<div class="hero-in">
 			<div class="hero-day">
 				<span class="hero-num">{pad(post.day)}</span>
-				<span class="hero-date">{CALENDARS > 1 ? `CAL ${post.cal} · ` : ''}DEC {pad(post.day)} · {weekdayEn(post.day)} · {data.year}</span>
+				<span class="hero-date"
+					>{CALENDARS > 1 ? `CAL ${post.cal} · ` : ''}DEC {pad(post.day)} · {weekdayEn(post.day)} · {data.year}</span
+				>
 			</div>
 			<div class="hero-main">
 				<h1 class="hero-title">{post.title}</h1>
@@ -102,18 +128,25 @@
 				</p>
 			{/if}
 
-			<article class="paper" aria-label="記事本文">
-				<div class="body">
-					<Markdown view={pv.view} />
-				</div>
-				<div class="foot">
-					<span class="tags">KMC Advent Calendar {data.year} · {CALENDARS > 1 ? `${calName(post.cal)} の ` : ''}{pad(post.day)} 日目の記事</span>
-					<span class="flex flex-wrap gap-2">
-						<button class="pill pill-ghost" onclick={copyLink}>リンクをコピー</button>
-						{#if post.mine}<a class="pill pill-pine" href="/write/{post.day}{q}">記事を編集</a>{/if}
-					</span>
-				</div>
-			</article>
+			<div class="main">
+				<article class="paper" aria-label="記事本文">
+					<div class="body">
+						<Markdown view={pv.view} />
+					</div>
+					<div class="foot">
+						<span class="tags"
+							>KMC Advent Calendar {data.year} · {CALENDARS > 1
+								? `${calName(post.cal)} の `
+								: ''}{pad(post.day)} 日目の記事</span
+						>
+						<span class="flex flex-wrap gap-2">
+							<button class="pill pill-ghost" onclick={copyLink}>リンクをコピー</button>
+							{#if post.mine}<a class="pill pill-pine" href="/write/{post.day}{q}">記事を編集</a
+								>{/if}
+						</span>
+					</div>
+				</article>
+			</div>
 
 			<aside class="side" aria-label="記事のナビゲーション">
 				<div class="box">
@@ -128,6 +161,93 @@
 				</div>
 				<a class="back" href="/calendar{q}">← カレンダーに戻る</a>
 			</aside>
+
+			{#if comments}
+				<section id="comments" class="comments" aria-labelledby="comments-t">
+					<h2 id="comments-t" class="comments-t">
+						コメント <span class="count">{comments.count}</span>
+					</h2>
+					{#if comments.items}
+						{#if comments.items.length > 0}
+							<ul class="clist">
+								{#each comments.items as c (c.id)}
+									<li class="citem">
+										<Avatar name={c.author} image={c.image} class="size-8 text-[13px]" />
+										<div class="cmain">
+											<div class="chead">
+												<span class="cname">{c.author}</span>
+												<time datetime={c.createdAt}>{fmt.format(new Date(c.createdAt))}</time>
+												{#if c.deletable}
+													<form
+														method="POST"
+														action={action('deleteComment')}
+														use:enhance={({ cancel }) => {
+															if (!confirm('このコメントを削除しますか？')) cancel();
+														}}
+														class="ml-auto"
+													>
+														<input type="hidden" name="id" value={c.id} />
+														<button class="cdel">削除</button>
+													</form>
+												{/if}
+											</div>
+											<p class="cbody">{c.body}</p>
+										</div>
+									</li>
+								{/each}
+							</ul>
+						{:else}
+							<p class="cempty">まだコメントはありません。最初のコメントを送ってみましょう。</p>
+						{/if}
+
+						<form
+							method="POST"
+							action={action('comment')}
+							class="cform"
+							use:enhance={() => {
+								sending = true;
+								return async ({ result, update }) => {
+									await update({ reset: false });
+									if (result.type === 'success') draft = '';
+									sending = false;
+								};
+							}}
+						>
+							<label for="c-body" class="sr-only">コメント</label>
+							<textarea
+								id="c-body"
+								name="body"
+								rows="3"
+								maxlength={data.commentMax}
+								placeholder="感想や質問を書いてみましょう"
+								bind:value={draft}
+								onkeydown={(e) => {
+									if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && draft.trim()) {
+										e.preventDefault();
+										e.currentTarget.form?.requestSubmit();
+									}
+								}}></textarea>
+							<div class="cfoot">
+								{#if form && 'commentError' in form && form.commentError}
+									<p role="alert" class="cerr">{form.commentError}</p>
+								{:else}
+									<span class="climit">{draft.length} / {data.commentMax}</span>
+								{/if}
+								<button class="pill pill-pine" disabled={sending || !draft.trim()}
+									>コメントを送る</button
+								>
+							</div>
+						</form>
+					{:else}
+						<div class="cpad cguest">
+							<p class="cempty">
+								学校の Google アカウントでログインすると、コメントを読んだり書いたりできます。
+							</p>
+							<a class="pill pill-pine self-start" href={loginHref}>ログインしてコメントする</a>
+						</div>
+					{/if}
+				</section>
+			{/if}
 		</div>
 	</div>
 </div>
@@ -231,9 +351,14 @@
 		font-size: 14px;
 		line-height: 1.6;
 	}
-	.paper {
+	.main {
 		flex: 999 1 560px;
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 24px;
+	}
+	.paper {
 		background: #fff;
 		border-radius: 12px;
 		box-shadow: inset 0 0 0 1px var(--color-line);
@@ -319,6 +444,143 @@
 	.pill-ghost:hover {
 		color: var(--color-pine);
 	}
+	/* 記事とサイドバーの下に、横幅いっぱいで置く。 */
+	.comments {
+		flex: 1 1 100%;
+		min-width: 0;
+		background: #fff;
+		border-radius: 12px;
+		box-shadow: inset 0 0 0 1px var(--color-line);
+		padding: 28px 48px 32px;
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+	}
+	.cguest {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.comments-t {
+		margin: 0;
+		font-size: 18px;
+		font-weight: 900;
+		color: var(--color-pine);
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.count {
+		font-family: var(--font-display);
+		font-size: 13px;
+		min-width: 24px;
+		padding: 2px 8px;
+		border-radius: 99px;
+		background: var(--color-cream-dark);
+		color: var(--color-pine);
+		text-align: center;
+	}
+	.clist {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.citem {
+		display: flex;
+		gap: 12px;
+		padding: 14px 0;
+		border-top: 1px solid #e7e0d4;
+	}
+	.citem:first-child {
+		border-top: 0;
+		padding-top: 0;
+	}
+	.cmain {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+	.chead {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-size: 13px;
+		color: var(--color-muted);
+	}
+	.cname {
+		font-weight: 700;
+		color: var(--color-ink);
+	}
+	.cdel {
+		font: inherit;
+		font-size: 12px;
+		background: none;
+		border: 0;
+		padding: 4px;
+		color: var(--color-warn);
+		cursor: pointer;
+	}
+	.cdel:hover {
+		text-decoration: underline;
+	}
+	.cbody {
+		margin: 0;
+		font-size: 15px;
+		line-height: 1.7;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.cempty {
+		margin: 0;
+		font-size: 14px;
+		line-height: 1.6;
+		color: var(--color-muted);
+	}
+	.cform {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.cform textarea {
+		font: inherit;
+		font-size: 16px;
+		line-height: 1.6;
+		padding: 12px 14px;
+		border-radius: 8px;
+		border: 1.5px solid var(--color-line);
+		background: #fff;
+		resize: vertical;
+		min-height: 88px;
+	}
+	.cform textarea:focus {
+		outline: none;
+		border-color: var(--color-pine);
+	}
+	.cfoot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.climit {
+		font-size: 12px;
+		color: var(--color-muted);
+	}
+	.cerr {
+		margin: 0;
+		font-size: 13px;
+		font-weight: 700;
+		color: var(--color-warn);
+	}
+	.pill:disabled {
+		opacity: 0.35;
+		cursor: default;
+		transform: none;
+	}
 	.toast {
 		position: fixed;
 		left: 50%;
@@ -338,6 +600,9 @@
 		}
 		.foot {
 			padding: 20px;
+		}
+		.comments {
+			padding: 24px 20px;
 		}
 		.hero-num {
 			font-size: 80px;

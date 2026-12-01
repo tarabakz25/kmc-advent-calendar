@@ -66,6 +66,26 @@ export const slackLog = pgTable('slack_log', {
 	createdAt: timestamp('created_at').defaultNow().notNull()
 });
 
+/**
+ * サイト内で書いた記事（`/posts/{day}`）へのコメント。ログインした人だけが書ける。
+ * 記事の枠が消えたら一緒に消える。
+ */
+export const comment = pgTable(
+	'comment',
+	{
+		id: serial('id').primaryKey(),
+		entryId: integer('entry_id')
+			.notNull()
+			.references(() => entry.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		body: text('body').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [index('comment_entry_id_idx').on(t.entryId)]
+);
+
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
 
 /**
