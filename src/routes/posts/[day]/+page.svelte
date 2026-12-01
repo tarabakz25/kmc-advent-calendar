@@ -128,39 +128,42 @@
 				</p>
 			{/if}
 
-			<div class="main">
-				<article class="paper" aria-label="記事本文">
-					<div class="body">
-						<Markdown view={pv.view} />
-					</div>
-					<div class="foot">
-						<span class="tags"
-							>KMC Advent Calendar {data.year} · {CALENDARS > 1
-								? `${calName(post.cal)} の `
-								: ''}{pad(post.day)} 日目の記事</span
-						>
-						<span class="flex flex-wrap gap-2">
-							<button class="pill pill-ghost" onclick={copyLink}>リンクをコピー</button>
-							{#if post.mine}<a class="pill pill-pine" href="/write/{post.day}{q}">記事を編集</a
-								>{/if}
-						</span>
-					</div>
-				</article>
-			</div>
-
-			<aside class="side" aria-label="記事のナビゲーション">
-				<div class="box">
-					<h2 class="box-t">AUTHOR</h2>
-					<span class="who who-dark"
-						><Avatar
-							name={post.author}
-							image={post.image}
-							class="size-9 text-[15px]"
-						/>{post.author}</span
-					>
+			<!-- サイドバーはこの行の中だけで付いてくる（下のコメント欄に押し上げられる）。 -->
+			<div class="row">
+				<div class="main">
+					<article class="paper" aria-label="記事本文">
+						<div class="body">
+							<Markdown view={pv.view} />
+						</div>
+						<div class="foot">
+							<span class="tags"
+								>KMC Advent Calendar {data.year} · {CALENDARS > 1
+									? `${calName(post.cal)} の `
+									: ''}{pad(post.day)} 日目の記事</span
+							>
+							<span class="flex flex-wrap gap-2">
+								<button class="pill pill-ghost" onclick={copyLink}>リンクをコピー</button>
+								{#if post.mine}<a class="pill pill-pine" href="/write/{post.day}{q}">記事を編集</a
+									>{/if}
+							</span>
+						</div>
+					</article>
 				</div>
-				<a class="back" href="/calendar{q}">← カレンダーに戻る</a>
-			</aside>
+
+				<aside class="side" aria-label="記事のナビゲーション">
+					<div class="box">
+						<h2 class="box-t">AUTHOR</h2>
+						<span class="who who-dark"
+							><Avatar
+								name={post.author}
+								image={post.image}
+								class="size-9 text-[15px]"
+							/>{post.author}</span
+						>
+					</div>
+					<a class="back" href="/calendar{q}">← カレンダーに戻る</a>
+				</aside>
+			</div>
 
 			{#if comments}
 				<section id="comments" class="comments" aria-labelledby="comments-t">
@@ -350,6 +353,14 @@
 		color: #5a4310;
 		font-size: 14px;
 		line-height: 1.6;
+	}
+	.row {
+		flex: 1 1 100%;
+		min-width: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 32px;
+		align-items: flex-start;
 	}
 	.main {
 		flex: 999 1 560px;
