@@ -26,7 +26,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	return {
 		year: CALENDAR_YEAR,
 		post,
-		comments: await loadComments(cal, day, locals.user?.id, today),
+		// 下書きのプレビューや公開日前には、コメント欄を出さない。
+		comments:
+			post.status === 'submitted' && !post.locked
+				? await loadComments(cal, day, locals.user?.id, today)
+				: null,
 		commentMax: COMMENT_MAX,
 		loggedIn: Boolean(locals.user)
 	};

@@ -124,9 +124,9 @@
 		{/if}
 	</div>
 
-	{#if readable && entry?.url && isPostPath(entry.url) && !editing}
-		<!-- サイト内で書いた記事には、コメントを右から左へ流す。 -->
-		<CommentFlow {cal} {day} href={entry.url} />
+	{#if readable && entry?.url && !editing}
+		<!-- 公開済みの記事には、コメントを右から左へ流す（外部の記事にも）。 -->
+		<CommentFlow {cal} {day} href={isPostPath(entry.url) ? entry.url : null} />
 	{/if}
 
 	{#if editing && entry?.mine}

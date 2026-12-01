@@ -6,9 +6,9 @@
 
 	/**
 	 * カレンダーのモーダルの下に、コメントを右から左へ流す。下の入力欄から書いたコメントもすぐ流れる。
-	 * 全文・削除は記事ページ（`href#comments`）で。
+	 * サイト内の記事なら、全文・削除は記事ページ（`href#comments`）で。外部の記事は `href` が null。
 	 */
-	let { cal, day, href }: { cal: number; day: number; href: string } = $props();
+	let { cal, day, href }: { cal: number; day: number; href: string | null } = $props();
 
 	/** 流れる速さ（px/秒）。全部同じ速さなので、追い越して重なることはない。 */
 	const SPEED = 140;
@@ -194,7 +194,11 @@
 					<button class="send" disabled={sending || !draft.trim()}>送る</button>
 				</form>
 				{#if err}<p role="alert" class="ferr">{err}</p>{/if}
-				<a class="all" href="{href}#comments">コメント {list.count} 件をすべて見る →</a>
+				{#if href}
+					<a class="all" href="{href}#comments">コメント {list.count} 件をすべて見る →</a>
+				{:else}
+					<span class="all">コメント {list.count} 件</span>
+				{/if}
 			{:else}
 				<p class="guest">
 					{list.count > 0
@@ -352,7 +356,7 @@
 		text-decoration: none;
 		opacity: 0.85;
 	}
-	.all:hover {
+	a.all:hover {
 		color: var(--color-cream);
 		opacity: 1;
 		text-decoration: underline;

@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
-import { CALENDAR_YEAR, dayOffset, postPath } from '#lib/calendar.ts';
+import { CALENDAR_YEAR, dayOffset } from '#lib/calendar.ts';
 import { db } from '#lib/server/db/index.ts';
 import { comment, entry, user } from '#lib/server/db/schema.ts';
 import { COMMENT_MAX, type PublicComment } from '#lib/comments.ts';
@@ -8,8 +8,8 @@ import { COMMENT_MAX, type PublicComment } from '#lib/comments.ts';
 export { COMMENT_MAX, type PublicComment };
 
 /**
- * コメントを受け付けている記事（サイト内で投稿済み・公開日を過ぎた）の枠を取る。
- * 下書きや公開日前の記事には、本人でもコメントできない。
+ * コメントを受け付けている記事の枠を取る。記事 URL が登録済み（サイト内なら投稿済み）で、公開日を過ぎたもの。
+ * Qiita・Zenn など外部の記事にも、カレンダーからコメントできる。下書きや公開日前の記事には、本人でもコメントできない。
  */
 async function openEntry(cal: number, day: number, today: string) {
 	if (dayOffset(day, today) > 0) return null;
@@ -17,7 +17,7 @@ async function openEntry(cal: number, day: number, today: string) {
 		.select({ id: entry.id, userId: entry.userId, url: entry.url })
 		.from(entry)
 		.where(and(eq(entry.year, CALENDAR_YEAR), eq(entry.cal, cal), eq(entry.day, day)));
-	if (!row || row.url !== postPath(day, cal)) return null;
+	if (!row?.url) return null;
 	return row;
 }
 
