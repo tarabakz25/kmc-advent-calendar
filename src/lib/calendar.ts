@@ -83,11 +83,16 @@ export function phaseOf(today: string): Phase {
 	return { kind: 'running', day: -toStart + 1 };
 }
 
+/** ログインしていない人に見せる、書く人の名前とタイトルの代わり。 */
+export const HIDDEN_AUTHOR = '？？？';
+export const HIDDEN_TITLE = 'ログインすると見られます';
+
 /** 画面に渡す1日分の登録内容。メールアドレスなどは含めない。 */
 export type PublicEntry = {
 	/** どのカレンダーの枠か（1 始まり）。 */
 	cal: number;
 	day: number;
+	/** ログインしていない人には `HIDDEN_TITLE`（`author` も同様に `HIDDEN_AUTHOR`、`image` は null）。 */
 	title: string;
 	/** 公開日前は本人以外には null（ネタバレ防止）。 */
 	url: string | null;

@@ -12,6 +12,8 @@ import {
 	dayStartMs,
 	genreOf,
 	GENRES,
+	HIDDEN_AUTHOR,
+	HIDDEN_TITLE,
 	parseCal,
 	todayInJst,
 	validateEntry,
@@ -59,8 +61,20 @@ function publishedAtOf(day: number, url: string | null, postedAt: Date | null, t
 	return new Date(Math.max(posted, dayStartMs(day))).toISOString();
 }
 
-/** 今年の登録を、閲覧者向けに加工して返す。 */
-export async function loadEntries(viewerId: string | undefined, today: string) {
+/** ログインしていない人には、書く人の名前・アイコンとタイトルを送らない。 */
+function hideNames(e: PublicEntry): PublicEntry {
+	return { ...e, author: HIDDEN_AUTHOR, title: HIDDEN_TITLE, image: null };
+}
+
+/**
+ * 今年の登録を、閲覧者向けに加工して返す。ログインしていなければ名前とタイトルは伏せる。
+ * `reveal` は集計（人数を数えるなど）のためだけに使い、結果をそのまま画面に渡さないこと。
+ */
+export async function loadEntries(
+	viewerId: string | undefined,
+	today: string,
+	{ reveal = false }: { reveal?: boolean } = {}
+) {
 	const rows = await db
 		.select({
 			cal: entry.cal,
@@ -78,7 +92,7 @@ export async function loadEntries(viewerId: string | undefined, today: string) {
 		.where(eq(entry.year, CALENDAR_YEAR))
 		.orderBy(entry.cal, entry.day);
 
-	return rows.map((row): PublicEntry => {
+	const entries = rows.map((row): PublicEntry => {
 		const mine = row.authorId === viewerId;
 		const visible = mine || dayOffset(row.day, today) <= 0;
 		return {
@@ -95,6 +109,7 @@ export async function loadEntries(viewerId: string | undefined, today: string) {
 			mine
 		};
 	});
+	return viewerId || reveal ? entries : entries.map(hideNames);
 }
 
 const DEMO_NAMES = ['あおい', 'はると', 'みお', 'そうた', 'ゆい', 'れん', 'ひなた', 'こはる', 'いつき', 'さくら', 'りく', 'つむぎ'];
@@ -118,13 +133,19 @@ const DEMO_PLATFORMS = ['https://zenn.dev/x/articles/', 'https://qiita.com/x/ite
  * 開発中だけ `?demo=25` のように付けると、DB を使わず n 日分のダミー記事で表示する。
  * 25 を超えるとカレンダー 2 に続く（`?demo=30` ならカレンダー 1 が満枠、カレンダー 2 に 5 枠）。
  * `?demo=25&today=2026-12-25` でコンプリート演出を確認できる。
+ * 本物と同じく、ログインしていなければ名前とタイトルは伏せる（`reveal` も同じ意味）。
  */
-export function demoEntries(url: URL, today: string): PublicEntry[] | null {
+export function demoEntries(
+	url: URL,
+	today: string,
+	viewerId: string | undefined,
+	{ reveal = false }: { reveal?: boolean } = {}
+): PublicEntry[] | null {
 	const raw = url.searchParams.get('demo');
 	if (!dev || !raw || !/^\d{1,2}$/.test(raw)) return null;
 	const count = Math.min(DAYS * CALENDARS, Number(raw));
 
-	return Array.from({ length: count }, (_, i): PublicEntry => {
+	const entries = Array.from({ length: count }, (_, i): PublicEntry => {
 		const cal = Math.floor(i / DAYS) + 1;
 		const day = (i % DAYS) + 1;
 		const link = `${DEMO_PLATFORMS[i % 3]}demo-${day}`;
@@ -143,6 +164,7 @@ export function demoEntries(url: URL, today: string): PublicEntry[] | null {
 			mine: false
 		};
 	});
+	return viewerId || reveal ? entries : entries.map(hideNames);
 }
 
 /**
