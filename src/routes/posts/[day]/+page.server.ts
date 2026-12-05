@@ -2,6 +2,7 @@ import { CALENDAR_YEAR, DAYS, withCal } from '#lib/calendar.ts';
 import { addComment, COMMENT_MAX, deleteComment, loadComments } from '#lib/server/comments.ts';
 import { calOf, resolveToday } from '#lib/server/entries.ts';
 import { loadPost } from '#lib/server/posts.ts';
+import { loadReactions } from '#lib/server/reactions.ts';
 import { error, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -26,11 +27,13 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	return {
 		year: CALENDAR_YEAR,
 		post,
-		// 下書きのプレビューや公開日前には、コメント欄を出さない。
-		comments:
-			post.status === 'submitted' && !post.locked
-				? await loadComments(cal, day, locals.user?.id, today)
-				: null,
+		// 下書きのプレビューや公開日前には、コメント欄もリアクションも出さない。
+		...(post.status === 'submitted' && !post.locked
+			? {
+					comments: await loadComments(cal, day, locals.user?.id, today),
+					reactions: await loadReactions(cal, day, locals.user?.id, today)
+				}
+			: { comments: null, reactions: null }),
 		commentMax: COMMENT_MAX,
 		loggedIn: Boolean(locals.user)
 	};

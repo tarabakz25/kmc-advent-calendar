@@ -86,6 +86,31 @@ export const comment = pgTable(
 	(t) => [index('comment_entry_id_idx').on(t.entryId)]
 );
 
+/**
+ * 本文の文字に付けるリアクション（右クリックで付ける絵文字のラベル）。
+ * 位置は「本文の何ブロック目の、何文字目か」。同じ人が同じ位置に同じ絵文字を2つは付けられない。
+ */
+export const reaction = pgTable(
+	'reaction',
+	{
+		id: serial('id').primaryKey(),
+		entryId: integer('entry_id')
+			.notNull()
+			.references(() => entry.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		block: integer('block').notNull(),
+		offset: integer('offset').notNull(),
+		emoji: text('emoji').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [
+		index('reaction_entry_id_idx').on(t.entryId),
+		unique('reaction_once').on(t.entryId, t.userId, t.block, t.offset, t.emoji)
+	]
+);
+
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
 
 /**

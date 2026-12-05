@@ -11,7 +11,7 @@ export { COMMENT_MAX, type PublicComment };
  * コメントを受け付けている記事の枠を取る。記事 URL が登録済み（サイト内なら投稿済み）で、公開日を過ぎたもの。
  * Qiita・Zenn など外部の記事にも、カレンダーからコメントできる。下書きや公開日前の記事には、本人でもコメントできない。
  */
-async function openEntry(cal: number, day: number, today: string) {
+export async function openEntry(cal: number, day: number, today: string) {
 	if (dayOffset(day, today) > 0) return null;
 	const [row] = await db
 		.select({ id: entry.id, userId: entry.userId, url: entry.url })

@@ -6,7 +6,7 @@
 	import { parse, toView } from '#lib/markdown.ts';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import BgDeco from '#lib/components/BgDeco.svelte';
-	import Markdown from '#lib/components/Markdown.svelte';
+	import ReactableBody from '#lib/components/ReactableBody.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -133,7 +133,14 @@
 				<div class="main">
 					<article class="paper" aria-label="記事本文">
 						<div class="body">
-							<Markdown view={pv.view} />
+							<ReactableBody
+								view={pv.view}
+								reactions={data.reactions}
+								cal={post.cal}
+								day={post.day}
+								loggedIn={data.loggedIn}
+								{loginHref}
+							/>
 						</div>
 						<div class="foot">
 							<span class="tags"
