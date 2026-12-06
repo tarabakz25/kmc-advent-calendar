@@ -35,9 +35,9 @@
 		return today ? `/api/likes?today=${encodeURIComponent(today)}` : '/api/likes';
 	}
 
-	async function send(method: 'POST' | 'DELETE', body: Record<string, unknown>, keepalive = false) {
+	async function send(body: Record<string, unknown>, keepalive = false) {
 		const res = await fetch(apiUrl(), {
-			method,
+			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ cal, day, ...body }),
 			keepalive
@@ -49,7 +49,7 @@
 				.catch(() => null);
 			throw new Error(msg || 'うまくいきませんでした。もう一度お試しください。');
 		}
-		return res.status === 204 ? null : res.json();
+		return res.json();
 	}
 
 	function like() {
@@ -69,7 +69,7 @@
 		pending = 0;
 		inflight = true;
 		try {
-			const r: { mine: number } = await send('POST', { add });
+			const r: { mine: number } = await send({ add });
 			// 送っている間に押されたぶんは、まだ pending に残っている。
 			mine = Math.min(r.mine + pending, LIKE_MAX);
 		} catch (e) {
@@ -81,31 +81,13 @@
 		}
 	}
 
-	async function clear() {
-		if (inflight) return;
-		clearTimeout(timer);
-		pending = 0;
-		const before = mine;
-		mine = 0;
-		err = '';
-		inflight = true;
-		try {
-			await send('DELETE', {});
-		} catch (e) {
-			mine = before;
-			err = (e as Error).message;
-		} finally {
-			inflight = false;
-		}
-	}
-
 	// ページを離れるときに、まだ送っていないぶんを送る。
 	$effect(() => {
 		const leave = () => {
 			if (!pending) return;
 			const add = pending;
 			pending = 0;
-			send('POST', { add }, true).catch(() => {});
+			send({ add }, true).catch(() => {});
 		};
 		addEventListener('pagehide', leave);
 		return () => {
@@ -116,123 +98,84 @@
 	});
 </script>
 
-<div class="box">
-	<h2 class="box-t">LIKE</h2>
+<!-- ハートを丸い枠で囲んだボタンと、その下の数字だけ。 -->
+{#snippet heart(fill: boolean)}
+	<svg viewBox="0 0 24 24" aria-hidden="true"
+		><path
+			d="M12 20.5s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 7.5 2.8c0 5.5-7.5 10.1-7.5 10.1Z"
+			fill={fill ? 'currentColor' : 'none'}
+			stroke="currentColor"
+			stroke-width="1.8"
+			stroke-linejoin="round"
+		></path></svg
+	>
+{/snippet}
+
+<div class="like">
 	{#if likes.own}
-		<p class="total">
-			<span class="heart on" aria-hidden="true">♥</span>
-			<span class="num">{likes.total ?? 0}</span>
-		</p>
-		<p class="note">いいねの合計は、あなたにだけ見えています。</p>
+		<span class="ring" role="img" aria-label="いいねの合計 {likes.total ?? 0}"
+			>{@render heart(true)}</span
+		>
+		<span class="count" title="合計はあなたにだけ見えています">{likes.total ?? 0}</span>
 	{:else if !loggedIn}
-		<a class="btn" href={loginHref}>
-			<span class="heart" aria-hidden="true">♥</span>
-			ログインしていいね
-		</a>
+		<a class="ring" href={loginHref} aria-label="ログインしていいね">{@render heart(false)}</a>
+		<span class="count">0/{LIKE_MAX}</span>
 	{:else}
-		<div class="row">
-			<button
-				class="btn"
-				class:on={mine > 0}
-				disabled={full}
-				onclick={like}
-				aria-label="いいね（{mine} / {LIKE_MAX}）"
-			>
-				<span class="heart" aria-hidden="true">♥</span>
-				{full ? 'ありがとう！' : 'いいね'}
-				{#key bump}{#if bump > 0}<span class="plus" aria-hidden="true">+1</span>{/if}{/key}
-			</button>
-			<span class="mine" aria-live="polite">{mine} / {LIKE_MAX}</span>
-		</div>
-		<div class="meter" aria-hidden="true">
-			{#each { length: LIKE_MAX }, i (i)}
-				<span class="dot" class:fill={i < mine}></span>
-			{/each}
-		</div>
-		<div class="foot">
-			<p class="note">1つの記事に{LIKE_MAX}回まで押せます。合計は書いた人にだけ届きます。</p>
-			{#if mine > 0}
-				<button class="undo" onclick={clear} disabled={inflight}>取り消す</button>
-			{/if}
-		</div>
+		<button class="ring" disabled={full} onclick={like} aria-label="いいね（{mine}/{LIKE_MAX}）">
+			{@render heart(mine > 0)}
+			{#key bump}{#if bump > 0}<span class="plus" aria-hidden="true">+1</span>{/if}{/key}
+		</button>
+		<span class="count" aria-live="polite">{mine}/{LIKE_MAX}</span>
 		{#if err}<p role="alert" class="err">{err}</p>{/if}
 	{/if}
 </div>
 
 <style>
-	.box {
-		background: #fff;
-		border-radius: 12px;
-		box-shadow: inset 0 0 0 1px var(--color-line);
-		padding: 20px;
+	.like {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
-	}
-	.box-t {
-		margin: 0;
-		font-family: var(--font-display);
-		font-size: 12px;
-		font-weight: 700;
-		letter-spacing: 0.14em;
-		color: var(--color-muted);
-	}
-	.row {
-		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 8px;
 	}
-	.btn {
+	.ring {
 		position: relative;
-		font: inherit;
-		font-weight: 700;
-		font-size: 14px;
-		min-height: 44px;
-		padding: 0 18px;
-		border-radius: 99px;
-		border: 0;
-		cursor: pointer;
+		width: 56px;
+		height: 56px;
+		padding: 0;
+		border-radius: 50%;
+		border: 1.5px solid var(--color-coral);
+		background: #fff;
+		color: var(--color-coral);
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: 8px;
-		text-decoration: none;
-		background: #fff;
-		color: var(--color-coral);
-		box-shadow: inset 0 0 0 1.5px var(--color-coral);
-		transition:
-			transform 0.15s,
-			background 0.15s;
+		cursor: pointer;
+		transition: transform 0.15s;
 	}
-	.btn:hover {
+	.ring svg {
+		width: 26px;
+		height: 26px;
+	}
+	button.ring:hover,
+	a.ring:hover {
 		color: var(--color-coral);
 		transform: translateY(-1px);
 	}
-	.btn:active {
-		transform: scale(0.95);
+	button.ring:active {
+		transform: scale(0.92);
 	}
-	.btn.on {
-		background: var(--color-coral);
-		color: #fff;
-	}
-	.btn:disabled {
+	button.ring:disabled,
+	span.ring {
 		cursor: default;
 		transform: none;
 	}
-	.heart {
-		font-size: 18px;
-		line-height: 1;
-	}
-	.heart.on {
-		color: var(--color-coral);
-	}
 	.plus {
 		position: absolute;
-		top: -6px;
-		right: 8px;
+		top: -4px;
+		right: -6px;
 		font-family: var(--font-display);
 		font-size: 13px;
-		color: var(--color-coral);
+		font-weight: 700;
 		pointer-events: none;
 		animation: up 0.7s ease-out forwards;
 	}
@@ -246,71 +189,18 @@
 			transform: translateY(-22px);
 		}
 	}
-	.mine {
+	.count {
 		font-family: var(--font-display);
 		font-size: 14px;
 		font-weight: 700;
 		color: var(--color-muted);
-	}
-	.meter {
-		display: flex;
-		gap: 4px;
-	}
-	.dot {
-		flex: 1;
-		height: 6px;
-		border-radius: 99px;
-		background: var(--color-cream-dark);
-		transition: background 0.15s;
-	}
-	.dot.fill {
-		background: var(--color-coral);
-	}
-	.foot {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 8px;
-	}
-	.note {
-		margin: 0;
-		font-size: 12px;
-		line-height: 1.6;
-		color: var(--color-muted);
-	}
-	.undo {
-		flex: none;
-		font: inherit;
-		font-size: 12px;
-		background: none;
-		border: 0;
-		padding: 0 2px;
-		color: var(--color-muted);
-		text-decoration: underline;
-		cursor: pointer;
-	}
-	.undo:disabled {
-		opacity: 0.5;
-		cursor: default;
-	}
-	.total {
-		margin: 0;
-		display: flex;
-		align-items: baseline;
-		gap: 8px;
-	}
-	.num {
-		font-family: var(--font-display);
-		font-size: 36px;
-		font-weight: 700;
-		line-height: 1;
-		color: var(--color-ink);
 	}
 	.err {
 		margin: 0;
 		font-size: 12px;
 		font-weight: 700;
 		color: var(--color-warn);
+		text-align: center;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.plus {
