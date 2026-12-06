@@ -111,6 +111,33 @@ export const reaction = pgTable(
 	]
 );
 
+/**
+ * 記事へのいいね。1人が1つの記事に 1〜10 回押せて、その回数を `count` に持つ（0 回なら行ごと消す）。
+ * 合計は記事を書いた人にだけ見せる。
+ */
+export const entryLike = pgTable(
+	'entry_like',
+	{
+		id: serial('id').primaryKey(),
+		entryId: integer('entry_id')
+			.notNull()
+			.references(() => entry.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		count: integer('count').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+		updatedAt: timestamp('updated_at')
+			.defaultNow()
+			.$onUpdate(() => new Date())
+			.notNull()
+	},
+	(t) => [
+		unique('entry_like_once').on(t.entryId, t.userId),
+		check('entry_like_count_range', sql`${t.count} between 1 and 10`)
+	]
+);
+
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
 
 /**

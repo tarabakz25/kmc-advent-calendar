@@ -6,6 +6,7 @@
 	import { parse, toView } from '#lib/markdown.ts';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import BgDeco from '#lib/components/BgDeco.svelte';
+	import LikeButton from '#lib/components/LikeButton.svelte';
 	import ReactableBody from '#lib/components/ReactableBody.svelte';
 	import type { PageProps } from './$types';
 
@@ -168,6 +169,15 @@
 							/>{post.author}</span
 						>
 					</div>
+					{#if data.likes}
+						<LikeButton
+							likes={data.likes}
+							cal={post.cal}
+							day={post.day}
+							loggedIn={data.loggedIn}
+							{loginHref}
+						/>
+					{/if}
 					<a class="back" href="/calendar{q}">← カレンダーに戻る</a>
 				</aside>
 			</div>
