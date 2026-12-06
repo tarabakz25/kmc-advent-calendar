@@ -18,6 +18,8 @@
 	const SHOW_MAX = 60;
 
 	let list = $state<CommentList | null>(null);
+	/** 流すのは、いちばん上のコメントだけ（返信は記事ページで読む）。 */
+	const tops = $derived(list?.items?.filter((c) => c.parentId === null) ?? null);
 	let loaded = $state(false);
 	let draft = $state('');
 	let sending = $state(false);
@@ -102,7 +104,7 @@
 				freeAt = Date.now() + 2000;
 				return;
 			}
-			const items = list?.items;
+			const items = tops;
 			if (!items?.length) return;
 			let c = items[next % items.length];
 			next++;
@@ -174,7 +176,7 @@
 					></span
 				>
 			{/each}
-			{#if list.items && list.items.length === 0 && flying.length === 0}
+			{#if tops && tops.length === 0 && flying.length === 0}
 				<p class="empty">まだコメントはありません。最初のひとことを流してみましょう。</p>
 			{/if}
 		</div>

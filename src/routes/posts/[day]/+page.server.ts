@@ -1,5 +1,11 @@
 import { CALENDAR_YEAR, DAYS, withCal } from '#lib/calendar.ts';
-import { addComment, COMMENT_MAX, deleteComment, loadComments } from '#lib/server/comments.ts';
+import {
+	addComment,
+	COMMENT_MAX,
+	deleteComment,
+	loadComments,
+	toggleHeart
+} from '#lib/server/comments.ts';
 import { calOf, resolveToday } from '#lib/server/entries.ts';
 import { loadLikes } from '#lib/server/likes.ts';
 import { loadPost } from '#lib/server/posts.ts';
@@ -54,5 +60,12 @@ export const actions: Actions = {
 		const cal = calOf(url);
 		if (!locals.user) return loginRedirect(url, cal);
 		return deleteComment(locals.user.id, cal, day, resolveToday(url), await request.formData());
+	},
+
+	heart: async ({ request, params, locals, url }) => {
+		const day = parseDay(params.day);
+		const cal = calOf(url);
+		if (!locals.user) return loginRedirect(url, cal);
+		return toggleHeart(locals.user.id, cal, day, resolveToday(url), await request.formData());
 	}
 };

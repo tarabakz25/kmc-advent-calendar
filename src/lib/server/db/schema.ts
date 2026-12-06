@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+	type AnyPgColumn,
 	check,
 	customType,
 	index,
@@ -80,10 +81,33 @@ export const comment = pgTable(
 		userId: text('user_id')
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
+		/**
+		 * 返信なら、返信先のコメント。返信は1段だけ（返信への返信も、いちばん上のコメントにぶら下げる）。
+		 * 返信先が消えたら一緒に消える。
+		 */
+		parentId: integer('parent_id').references((): AnyPgColumn => comment.id, {
+			onDelete: 'cascade'
+		}),
 		body: text('body').notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull()
 	},
 	(t) => [index('comment_entry_id_idx').on(t.entryId)]
+);
+
+/** コメントに付けるハート。1人が1つのコメントに1つだけ。 */
+export const commentHeart = pgTable(
+	'comment_heart',
+	{
+		id: serial('id').primaryKey(),
+		commentId: integer('comment_id')
+			.notNull()
+			.references(() => comment.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		createdAt: timestamp('created_at').defaultNow().notNull()
+	},
+	(t) => [unique('comment_heart_once').on(t.commentId, t.userId)]
 );
 
 /**

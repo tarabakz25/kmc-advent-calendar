@@ -8,6 +8,7 @@
 	import BgDeco from '#lib/components/BgDeco.svelte';
 	import LikeButton from '#lib/components/LikeButton.svelte';
 	import ReactableBody from '#lib/components/ReactableBody.svelte';
+	import type { PublicComment } from '#lib/comments.ts';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -30,8 +31,30 @@
 	);
 
 	const comments = $derived(data.comments);
+	/** いちばん上のコメントと、そこにぶら下がる返信（書いた順）。 */
+	const threads = $derived(
+		(comments?.items ?? [])
+			.filter((c) => c.parentId === null)
+			.map((c) => ({ c, replies: comments!.items!.filter((r) => r.parentId === c.id) }))
+	);
 	let draft = $state('');
 	let sending = $state(false);
+	/** 返信欄を開いているスレッド（いちばん上のコメントの ID）。 */
+	let replyTo = $state<number | null>(null);
+	let replyDraft = $state('');
+	let replying = $state(false);
+	/** ハートを送っている途中のコメント。連打で二重に送らない。 */
+	let hearting = $state(new Set<number>());
+
+	/** 返信欄を開いたら、すぐ書けるようにカーソルを置く。 */
+	function focusOnOpen(node: HTMLTextAreaElement) {
+		node.focus();
+	}
+
+	function openReply(threadId: number) {
+		if (replyTo !== threadId) replyDraft = '';
+		replyTo = threadId;
+	}
 	const fmt = new Intl.DateTimeFormat('ja-JP', {
 		timeZone: 'Asia/Tokyo',
 		month: 'numeric',
@@ -190,29 +213,23 @@
 					{#if comments.items}
 						{#if comments.items.length > 0}
 							<ul class="clist">
-								{#each comments.items as c (c.id)}
+								{#each threads as t (t.c.id)}
 									<li class="citem">
-										<Avatar name={c.author} image={c.image} class="size-8 text-[13px]" />
-										<div class="cmain">
-											<div class="chead">
-												<span class="cname">{c.author}</span>
-												<time datetime={c.createdAt}>{fmt.format(new Date(c.createdAt))}</time>
-												{#if c.deletable}
-													<form
-														method="POST"
-														action={action('deleteComment')}
-														use:enhance={({ cancel }) => {
-															if (!confirm('このコメントを削除しますか？')) cancel();
-														}}
-														class="ml-auto"
-													>
-														<input type="hidden" name="id" value={c.id} />
-														<button class="cdel">削除</button>
-													</form>
+										{@render one(t.c, t.c.id, t.replies.length)}
+										{#if t.replies.length > 0 || replyTo === t.c.id}
+											<div class="thread">
+												{#if t.replies.length > 0}
+													<ul class="rlist">
+														{#each t.replies as r (r.id)}
+															<li class="ritem">{@render one(r, t.c.id, 0)}</li>
+														{/each}
+													</ul>
+												{/if}
+												{#if replyTo === t.c.id}
+													{@render replyForm(t.c.id)}
 												{/if}
 											</div>
-											<p class="cbody">{c.body}</p>
-										</div>
+										{/if}
 									</li>
 								{/each}
 							</ul>
@@ -248,7 +265,7 @@
 									}
 								}}></textarea>
 							<div class="cfoot">
-								{#if form && 'commentError' in form && form.commentError}
+								{#if form && 'commentError' in form && form.commentError && !('replyTo' in form && form.replyTo)}
 									<p role="alert" class="cerr">{form.commentError}</p>
 								{:else}
 									<span class="climit">{draft.length} / {data.commentMax}</span>
@@ -271,6 +288,127 @@
 		</div>
 	</div>
 </div>
+
+<!-- コメント1件（いちばん上のコメントにも返信にも使う）。返信ボタンは、そのスレッドの返信欄を開く。 -->
+{#snippet one(c: PublicComment, threadId: number, replies: number)}
+	<Avatar
+		name={c.author}
+		image={c.image}
+		class={c.parentId === null ? 'size-8 text-[13px]' : 'size-7 text-[12px]'}
+	/>
+	<div class="cmain">
+		<div class="chead">
+			<span class="cname">{c.author}</span>
+			<time datetime={c.createdAt}>{fmt.format(new Date(c.createdAt))}</time>
+			{#if c.deletable}
+				<form
+					method="POST"
+					action={action('deleteComment')}
+					use:enhance={({ cancel }) => {
+						const msg =
+							replies > 0
+								? `このコメントを削除しますか？（返信 ${replies} 件も一緒に消えます）`
+								: 'このコメントを削除しますか？';
+						if (!confirm(msg)) cancel();
+					}}
+					class="ml-auto"
+				>
+					<input type="hidden" name="id" value={c.id} />
+					<button class="cdel">削除</button>
+				</form>
+			{/if}
+		</div>
+		<p class="cbody">{c.body}</p>
+		<div class="cact">
+			<form
+				method="POST"
+				action={action('heart')}
+				use:enhance={({ cancel }) => {
+					if (hearting.has(c.id)) return cancel();
+					hearting = new Set(hearting).add(c.id);
+					return async ({ update }) => {
+						await update({ reset: false });
+						const next = new Set(hearting);
+						next.delete(c.id);
+						hearting = next;
+					};
+				}}
+			>
+				<input type="hidden" name="id" value={c.id} />
+				<button
+					class="heart"
+					class:on={c.hearted}
+					aria-pressed={c.hearted}
+					aria-label={c.hearted ? 'ハートを外す' : 'ハートを付ける'}
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true"
+						><path
+							d="M12 20.5s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 7.5 2.8c0 5.5-7.5 10.1-7.5 10.1Z"
+							fill={c.hearted ? 'currentColor' : 'none'}
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linejoin="round"
+						></path></svg
+					>{#if c.hearts > 0}<span>{c.hearts}</span>{/if}
+				</button>
+			</form>
+			<button class="creply" onclick={() => openReply(threadId)}>返信</button>
+		</div>
+	</div>
+{/snippet}
+
+<!-- スレッドの下に出す返信欄。 -->
+{#snippet replyForm(threadId: number)}
+	<form
+		method="POST"
+		action={action('comment')}
+		class="cform rform"
+		use:enhance={() => {
+			replying = true;
+			return async ({ result, update }) => {
+				await update({ reset: false });
+				if (result.type === 'success') {
+					replyDraft = '';
+					replyTo = null;
+				}
+				replying = false;
+			};
+		}}
+	>
+		<input type="hidden" name="parentId" value={threadId} />
+		<label for="r-body-{threadId}" class="sr-only">返信</label>
+		<textarea
+			id="r-body-{threadId}"
+			name="body"
+			rows="2"
+			maxlength={data.commentMax}
+			placeholder="返信を書く"
+			use:focusOnOpen
+			bind:value={replyDraft}
+			onkeydown={(e) => {
+				if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && replyDraft.trim()) {
+					e.preventDefault();
+					e.currentTarget.form?.requestSubmit();
+				}
+				if (e.key === 'Escape') replyTo = null;
+			}}></textarea>
+		<div class="cfoot">
+			{#if form && 'replyTo' in form && form.replyTo === threadId && form.commentError}
+				<p role="alert" class="cerr">{form.commentError}</p>
+			{:else}
+				<span class="climit">{replyDraft.length} / {data.commentMax}</span>
+			{/if}
+			<span class="flex gap-2">
+				<button type="button" class="pill pill-ghost pill-sm" onclick={() => (replyTo = null)}
+					>やめる</button
+				>
+				<button class="pill pill-pine pill-sm" disabled={replying || !replyDraft.trim()}
+					>返信する</button
+				>
+			</span>
+		</div>
+	</form>
+{/snippet}
 
 {#if toast}<div class="toast" role="status">{toast}</div>{/if}
 
@@ -603,6 +741,75 @@
 		font-size: 13px;
 		font-weight: 700;
 		color: var(--color-warn);
+	}
+	.cact {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin-top: 2px;
+		margin-left: -6px;
+	}
+	.heart,
+	.creply {
+		font: inherit;
+		font-size: 12px;
+		font-weight: 700;
+		min-height: 32px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: 99px;
+		background: none;
+		color: var(--color-muted);
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		cursor: pointer;
+	}
+	.heart:hover,
+	.creply:hover {
+		background: var(--color-cream);
+	}
+	.heart svg {
+		width: 16px;
+		height: 16px;
+	}
+	.heart.on {
+		color: var(--color-coral);
+	}
+	/* 返信は、いちばん上のコメントの本文の位置にそろえて下げる。 */
+	.thread {
+		margin: 10px 0 0 44px;
+		padding-left: 14px;
+		border-left: 2px solid var(--color-cream-dark);
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.citem {
+		flex-wrap: wrap;
+	}
+	.citem > .thread {
+		flex: 1 1 100%;
+	}
+	.rlist {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.ritem {
+		display: flex;
+		gap: 10px;
+	}
+	.rform textarea {
+		min-height: 64px;
+	}
+	.pill-sm {
+		min-height: 36px;
+		padding: 0 14px;
+		font-size: 13px;
 	}
 	.pill:disabled {
 		opacity: 0.35;

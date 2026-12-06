@@ -11,6 +11,12 @@ export type PublicComment = {
 	createdAt: string;
 	/** 書いた本人か、記事を書いた人なら消せる。 */
 	deletable: boolean;
+	/** 返信なら、返信先（いちばん上のコメント）の ID。返信でなければ null。 */
+	parentId: number | null;
+	/** ハートの数。 */
+	hearts: number;
+	/** 自分がハートを付けているか。 */
+	hearted: boolean;
 };
 
 /** コメントを受け付けている記事の、閲覧者向けの一覧。ログインしていなければ `items` は null（件数だけ）。 */
