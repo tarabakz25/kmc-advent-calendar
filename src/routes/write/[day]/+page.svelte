@@ -63,6 +63,48 @@
 		blocks = parse(next);
 	}
 
+	// ───── Markdown モードで、カーソルのある所までプレビューを動かす ─────
+	let pvScroll = $state<HTMLElement>();
+	let syncRaf = 0;
+	/** 最後に文字を打った時刻。打っている間は、なめらかに動かさず すぐ合わせる。 */
+	let typedAt = 0;
+	// カーソルの移動（クリック・矢印・⌘+↑ など）は selectionchange でまとめて拾う。
+	// Mac では ⌘ を押したままの矢印キーに keyup が来ないので、キーのイベントには頼らない。
+	$effect(() => {
+		const on = () => {
+			if (ta && document.activeElement === ta) syncPreview();
+		};
+		document.addEventListener('selectionchange', on);
+		return () => document.removeEventListener('selectionchange', on);
+	});
+	function syncPreview() {
+		cancelAnimationFrame(syncRaf);
+		syncRaf = requestAnimationFrame(() => {
+			const sc = pvScroll;
+			if (!ta || !sc || !preview || mode !== 'md') return;
+			const line = md.slice(0, ta.selectionStart).split('\n').length - 1;
+			// カーソルの行を含むブロック → そのブロックから作られたプレビューの要素
+			const starts: number[] = [];
+			parse(md, starts);
+			let bi = -1;
+			for (let k = 0; k < starts.length && starts[k] <= line; k++) bi = k;
+			let vi = -1;
+			for (let k = 0; k < pv.src.length && pv.src[k] <= bi; k++) vi = k;
+			const behavior = performance.now() - typedAt < 300 ? 'instant' : 'smooth';
+			// 最初のブロック（かその前）なら、タイトルが見えるよう一番上へ。
+			if (vi <= 0) return sc.scrollTo({ top: 0, behavior });
+			// compact のプレビューは view 1つにつき要素1つなので、順番で引ける。
+			const el = sc.querySelector('.md')?.children[vi];
+			if (!el) return;
+			const box = sc.getBoundingClientRect();
+			const r = el.getBoundingClientRect();
+			// もう見えていれば動かさない（打つたびに揺れないように）。
+			if (r.top >= box.top && r.bottom <= box.bottom) return;
+			if (r.top < box.top && r.bottom > box.top + box.height * 0.5) return;
+			sc.scrollTo({ top: sc.scrollTop + r.top - box.top - box.height * 0.3, behavior });
+		});
+	}
+
 	function flash(msg: string) {
 		clearTimeout(toastTimer);
 		toast = msg;
@@ -196,6 +238,21 @@
 		],
 		['目次', 'TOC', '見出しから目次を作る', () => ((insOpen = false), blockInsert('[toc]'))],
 		[
+			'数式',
+			'∑',
+			'$$ … $$ のブロック（行内は $…$）',
+			() => ((insOpen = false), blockInsert('$$\nE = mc^2\n$$', 3, 8))
+		],
+		[
+			'表',
+			'▦',
+			'| 見出し | 見出し | の表',
+			() => (
+				(insOpen = false),
+				blockInsert('| 見出し | 見出し |\n| --- | --- |\n|  |  |\n|  |  |', 2, 3)
+			)
+		],
+		[
 			'画像・ファイルを選ぶ',
 			'↑',
 			'アップロードして挿入（ドロップ・貼り付けでも可）',
@@ -206,6 +263,7 @@
 	const CHEATS: [string, string][] = [
 		['## 見出し', '大見出し'],
 		['### 見出し', '小見出し'],
+		['#### 見出し', '見出し4（目次には入らない）'],
 		['**太字** / __太字__', '太字'],
 		['~~文字~~', '取り消し線'],
 		['*文字*', '斜体'],
@@ -216,6 +274,9 @@
 		['> 文章', '引用'],
 		['> — 出典', '引用の出典（引用の最後の行）'],
 		['```', 'コードブロック'],
+		['$x^2$', '行内の数式（TeX。$ そのものは \\$）'],
+		['$$ … $$', '数式のブロック（複数行も可）'],
+		['| a | b |\n|---|---|', '表（見出しの次の行に |---|）'],
 		['---', '区切り線'],
 		['![説明](画像・動画のURL)', '画像・動画'],
 		['https://…（URLだけの行）', '埋め込み（リンクカード。YouTube はプレーヤー）'],
@@ -492,6 +553,7 @@
 					<div class="tb" role="toolbar" aria-label="Markdown 書式">
 						<button class="tb-b" aria-label="見出し2" onclick={() => prefix('## ')}>H2</button>
 						<button class="tb-b" aria-label="見出し3" onclick={() => prefix('### ')}>H3</button>
+						<button class="tb-b" aria-label="見出し4" onclick={() => prefix('#### ')}>H4</button>
 						<span class="tb-sep" aria-hidden="true"></span>
 						<button
 							class="tb-b"
@@ -640,7 +702,12 @@
 						aria-label="Markdown 本文"
 						spellcheck="false"
 						value={md}
-						oninput={(e) => setMd(e.currentTarget.value)}
+						oninput={(e) => {
+							typedAt = performance.now();
+							setMd(e.currentTarget.value);
+							tick().then(syncPreview);
+						}}
+						onfocus={syncPreview}
 						onkeydown={onMdKey}
 						onpaste={onMdPaste}
 						ondrop={onMdDrop}
@@ -704,7 +771,7 @@
 					<div class="pane-h">
 						<span class="pane-t">PREVIEW</span><span class="hint">公開時の見え方</span>
 					</div>
-					<div class="scroll">
+					<div class="scroll" bind:this={pvScroll}>
 						<article class="pv">
 							<h2 class="pv-title" class:pv-ph={!title.trim()}>
 								{title.trim() || 'タイトル未設定'}

@@ -7,12 +7,17 @@
 		isMediaUrl,
 		isVideoUrl,
 		parse,
+		parseTable,
+		tableText,
 		tocOf,
 		type Align,
 		type Block,
 		type BlockType,
+		type Table,
 		youtubeOf
 	} from '#lib/markdown.ts';
+	import 'katex/dist/katex.min.css';
+	import { texHtml } from '#lib/math.ts';
 	import LinkCard from './LinkCard.svelte';
 	import { filesOf, isMediaMime, isTextImport, mimeOf, uploadFile } from '#lib/upload.ts';
 
@@ -41,6 +46,8 @@
 	let drop = $state<{ i: number; after: boolean } | null>(null);
 	/** アップロード中のブロック（id → ファイル名）。 */
 	let uploading = $state<Record<number, string>>({});
+	/** URL を編集中の埋め込みブロック。それ以外は、入力欄を隠してリンクカードだけを見せる。 */
+	let editingUrl = $state<number | null>(null);
 	/** 外からファイルをドラッグしてきている最中か。 */
 	let fileOver = $state(false);
 	let picker = $state<HTMLInputElement>();
@@ -54,10 +61,19 @@
 		['p', 'テキスト', 'Aa', 'ふつうの文章', 'p text tekisuto honbun'],
 		['h2', '大見出し', 'H2', '「## 」でも変換', 'h2 h1 heading oomidashi midashi'],
 		['h3', '小見出し', 'H3', '「### 」でも変換', 'h3 heading komidashi midashi'],
+		['h4', '見出し4', 'H4', '「#### 」でも変換', 'h4 heading midashi'],
 		['ul', '箇条書きリスト', '•', '「- 」でも変換', 'ul list bullet risuto kajougaki'],
 		['ol', '番号付きリスト', '1.', '「1. 」でも変換', 'ol list number risuto bangou'],
 		['quote', '引用', '“', '「> 」でも変換 · 出典つき', 'quote inyou'],
 		['code', 'コード', '</>', '「```」でも変換', 'code kodo'],
+		[
+			'math',
+			'数式',
+			'∑',
+			'TeX で書く · 「$$」でも変換（行内は $…$）',
+			'math suushiki shiki tex katex'
+		],
+		['table', '表', '▦', 'Markdown の表を貼り付けても変換', 'table hyou teburu'],
 		[
 			'img',
 			'画像・動画',
@@ -80,11 +96,14 @@
 		h1: '見出し1',
 		h2: '見出し2',
 		h3: '見出し3',
+		h4: '見出し4',
 		p: '段落',
 		ul: '箇条書き',
 		ol: '番号リスト',
 		quote: '引用',
 		code: 'コード',
+		math: '数式',
+		table: '表',
 		img: '画像・動画',
 		embed: '埋め込み',
 		file: 'ファイル',
@@ -99,7 +118,10 @@
 		h1: '9px',
 		h2: '7px',
 		h3: '5px',
+		h4: '4px',
 		code: '8px',
+		math: '8px',
+		table: '12px',
 		img: '8px',
 		hr: '10px',
 		embed: '10px',
@@ -111,12 +133,23 @@
 		h1: '見出し',
 		h2: '大見出し',
 		h3: '小見出し',
+		h4: '見出し4',
 		ul: 'リスト',
 		ol: 'リスト',
 		quote: '引用'
 	};
 
-	const isTextType = (t: BlockType) => ['p', 'h1', 'h2', 'h3', 'ul', 'ol', 'quote'].includes(t);
+	const isTextType = (t: BlockType) =>
+		['p', 'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'quote'].includes(t);
+	/** 新しく作る表のひな形。 */
+	const NEW_TABLE = tableText({
+		head: ['見出し', '見出し'],
+		align: ['', ''],
+		rows: [
+			['', ''],
+			['', '']
+		]
+	});
 	/** 入力欄が1つ（URL など）で、Enter で次の段落へ進むブロック。 */
 	const isCardType = (t: BlockType) => t === 'img' || t === 'embed' || t === 'file';
 
@@ -227,9 +260,90 @@
 		patch(i, { type, text, ...more }, [b.id, caret]);
 	}
 
+	// ───── 表 ─────
+
+	/** 表で最後にフォーカスしたセル（行の -1 は見出し）。行・列の追加や削除の基準にする。 */
+	let cell = $state<{ id: number; r: number; c: number } | null>(null);
+
+	/** 表の最初のセルだけを、ブロックの入力欄として登録する（キーボードでの移動先）。 */
+	function regCell(el: HTMLInputElement, p: { id: number; first: boolean }) {
+		return p.first ? reg(el, p.id) : undefined;
+	}
+
+	async function focusCell(id: number, r: number, c: number) {
+		await tick();
+		document.querySelector<HTMLInputElement>(`[data-cell="${id}:${r}:${c}"]`)?.focus();
+	}
+
+	function setTable(i: number, t: Table, focus?: [number, number]) {
+		const id = blocks[i].id;
+		patch(i, { text: tableText(t) });
+		if (focus) focusCell(id, ...focus);
+	}
+
+	function editCell(i: number, t: Table, r: number, c: number, v: string) {
+		const v1 = v.replace(/\n/g, ' ');
+		if (r < 0) t.head[c] = v1;
+		else t.rows[r][c] = v1;
+		setTable(i, t);
+	}
+
+	function tableOp(i: number, t: Table, op: 'row+' | 'col+' | 'row-' | 'col-') {
+		const id = blocks[i].id;
+		const at = cell?.id === id ? cell : { r: t.rows.length - 1, c: t.head.length - 1 };
+		const n = t.head.length;
+		if (op === 'row+') {
+			const r = at.r + 1;
+			t.rows.splice(r, 0, Array(n).fill(''));
+			setTable(i, t, [r, Math.max(0, at.c)]);
+		} else if (op === 'col+') {
+			const c = at.c + 1;
+			t.head.splice(c, 0, '');
+			t.align.splice(c, 0, '');
+			for (const row of t.rows) row.splice(c, 0, '');
+			setTable(i, t, [at.r, c]);
+		} else if (op === 'row-') {
+			// 見出しの行は消さない。
+			if (at.r < 0 || !t.rows.length) return;
+			t.rows.splice(at.r, 1);
+			setTable(i, t, [Math.min(at.r, t.rows.length - 1), at.c]);
+		} else {
+			if (n <= 1) return;
+			t.head.splice(at.c, 1);
+			t.align.splice(at.c, 1);
+			for (const row of t.rows) row.splice(at.c, 1);
+			setTable(i, t, [at.r, Math.min(at.c, n - 2)]);
+		}
+	}
+
+	function cellKey(i: number, t: Table, r: number, c: number, e: KeyboardEvent) {
+		if (e.isComposing || e.keyCode === 229) return;
+		const id = blocks[i].id;
+		if (e.key === 'Enter') {
+			// Enter で下のセルへ。最後の行なら行を足す。
+			e.preventDefault();
+			if (r + 1 < t.rows.length) focusCell(id, r + 1, c);
+			else {
+				t.rows.push(Array(t.head.length).fill(''));
+				setTable(i, t, [r + 1, c]);
+			}
+		} else if (e.key === 'ArrowDown' && r + 1 < t.rows.length) {
+			e.preventDefault();
+			focusCell(id, r + 1, c);
+		} else if (e.key === 'ArrowUp' && r >= 0) {
+			e.preventDefault();
+			focusCell(id, r - 1, c);
+		} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			// 表の外（前後のブロック）へ。
+			e.preventDefault();
+			focusNear(i, e.key === 'ArrowDown' ? 1 : -1, 0);
+		}
+	}
+
 	function pick(i: number, type: BlockType) {
 		if (!blocks[i]) return;
 		if (type === 'code') convert(i, 'code', '', 0, { lang: '' });
+		else if (type === 'table') convert(i, 'table', NEW_TABLE, 0);
 		else if (type === 'img' || type === 'embed' || type === 'file')
 			convert(i, type, '', 0, { url: '' });
 		else convert(i, type, '', 0);
@@ -241,10 +355,22 @@
 		const v = el.value;
 		const caret = el.selectionStart ?? v.length;
 		fit(el);
-		if (b.type !== 'code') {
+		if (b.type !== 'code' && b.type !== 'math') {
 			let m: RegExpMatchArray | null;
 			if (b.type === 'p') {
-				if ((m = v.match(/^(#{1,3}) ([\s\S]*)$/)))
+				// 表や $$ の数式を含む Markdown を貼ったら、ブロックに分けて入れる。
+				if (v.includes('\n') && /^\s*(?:\||\$\$)/m.test(v)) {
+					const parsed = parse(v);
+					if (parsed.some((x) => x.type === 'table' || x.type === 'math')) {
+						const next = blocks.slice();
+						next.splice(i, 1, ...parsed);
+						const last = parsed[parsed.length - 1];
+						set(next, els.has(last.id) || isTextType(last.type) ? [last.id, -1] : undefined);
+						return;
+					}
+				}
+				if (/^\$\$$/.test(v)) return convert(i, 'math', '', 0);
+				if ((m = v.match(/^(#{1,4}) ([\s\S]*)$/)))
 					return convert(i, `h${m[1].length}` as BlockType, m[2], caret - m[1].length - 1);
 				if ((m = v.match(/^[-*+] ([\s\S]*)$/))) return convert(i, 'ul', m[1], caret - 2);
 				if ((m = v.match(/^1[.)] ([\s\S]*)$/))) return convert(i, 'ol', m[1], caret - 3);
@@ -336,7 +462,7 @@
 			}
 		}
 
-		if (b.type === 'code') {
+		if (b.type === 'code' || b.type === 'math') {
 			if (e.key === 'Tab') {
 				e.preventDefault();
 				patch(i, { text: b.text.slice(0, a) + '  ' + b.text.slice(z) }, [b.id, a + 2]);
@@ -653,7 +779,9 @@
 				? b.text
 				: type === 'img' || type === 'embed' || type === 'hr' || type === 'toc'
 					? ''
-					: b.text;
+					: type === 'table'
+						? NEW_TABLE
+						: b.text;
 		convert(
 			i,
 			type,
@@ -863,10 +991,13 @@
 		{#each blocks as b, i (b.id)}
 			{@const sl = slash && slash.id === b.id ? slash : null}
 			{@const items = sl ? slashList(sl.q) : []}
-			{@const head = b.type === 'h1' || b.type === 'h2' || b.type === 'h3'}
+			{@const head = b.type === 'h1' || b.type === 'h2' || b.type === 'h3' || b.type === 'h4'}
+			{@const tb = b.type === 'table' ? parseTable(b.text) : null}
 			{@const okImg = b.type === 'img' && isMediaUrl(b.url || '')}
 			{@const upName = uploading[b.id]}
 			{@const yt = b.type === 'embed' ? youtubeOf(b.url) : null}
+			{@const showCard =
+				b.type === 'embed' && !yt && /^https?:\/\/\S+$/.test(b.url) && editingUrl !== b.id}
 			<div
 				class="nb nb-t-{b.type}"
 				class:nb-first={i === 0}
@@ -977,6 +1108,98 @@
 								onfocus={() => onFocus(b.id)}
 								use:reg={b.id}></textarea>
 						</div>
+					{:else if b.type === 'math'}
+						<div class="nb-math">
+							<span class="nb-math-l" aria-hidden="true">TeX</span>
+							<textarea
+								class="nb-in nb-ct"
+								rows="1"
+								aria-label="数式（TeX）"
+								placeholder="例：\int_0^1 x^2\,dx = \frac{1}{3}"
+								spellcheck="false"
+								value={b.text}
+								oninput={(e) => onText(i, e)}
+								onkeydown={(e) => onKey(i, e)}
+								onfocus={() => onFocus(b.id)}
+								use:reg={b.id}></textarea>
+							{#if b.text.trim()}
+								<!-- KaTeX の出力（trust: false なので安全） -->
+								<div class="nb-math-pv">{@html texHtml(b.text, true)}</div>
+							{/if}
+						</div>
+					{:else if b.type === 'table' && tb}
+						<div class="nb-table">
+							<div class="nb-tscroll">
+								<table>
+									<thead>
+										<tr>
+											{#each tb.head as c, k (k)}
+												<th
+													><input
+														class="nb-cell"
+														data-cell="{b.id}:-1:{k}"
+														aria-label="見出し {k + 1}列目"
+														placeholder="見出し"
+														value={c}
+														style:text-align={tb.align[k] || null}
+														oninput={(e) => editCell(i, tb, -1, k, e.currentTarget.value)}
+														onkeydown={(e) => cellKey(i, tb, -1, k, e)}
+														onfocus={() => (onFocus(b.id), (cell = { id: b.id, r: -1, c: k }))}
+														use:regCell={{ id: b.id, first: k === 0 }}
+													/></th
+												>
+											{/each}
+										</tr>
+									</thead>
+									<tbody>
+										{#each tb.rows as row, r (r)}
+											<tr>
+												{#each row as c, k (k)}
+													<td
+														><input
+															class="nb-cell"
+															data-cell="{b.id}:{r}:{k}"
+															aria-label="{r + 1}行目 {k + 1}列目"
+															value={c}
+															style:text-align={tb.align[k] || null}
+															oninput={(e) => editCell(i, tb, r, k, e.currentTarget.value)}
+															onkeydown={(e) => cellKey(i, tb, r, k, e)}
+															onfocus={() => (onFocus(b.id), (cell = { id: b.id, r, c: k }))}
+														/></td
+													>
+												{/each}
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+							</div>
+							<div class="nb-tbar" role="toolbar" aria-label="表の操作">
+								<!-- mousedown で入力欄のフォーカスを奪わない（どのセルが基準かを保つ） -->
+								<button
+									type="button"
+									onmousedown={(e) => e.preventDefault()}
+									onclick={() => tableOp(i, tb, 'row+')}>＋ 行</button
+								>
+								<button
+									type="button"
+									onmousedown={(e) => e.preventDefault()}
+									onclick={() => tableOp(i, tb, 'col+')}>＋ 列</button
+								>
+								<button
+									type="button"
+									onmousedown={(e) => e.preventDefault()}
+									onclick={() => tableOp(i, tb, 'row-')}
+									disabled={!tb.rows.length}>− 行</button
+								>
+								<button
+									type="button"
+									onmousedown={(e) => e.preventDefault()}
+									onclick={() => tableOp(i, tb, 'col-')}
+									disabled={tb.head.length <= 1}>− 列</button
+								>
+								<span class="nb-tbar-h">選んでいるセルの下・右に追加 / そのセルの行・列を削除</span>
+							</div>
+						</div>
 					{:else if b.type === 'img'}
 						<figure class="nb-img">
 							{#if okImg}
@@ -1045,7 +1268,19 @@
 							{/if}
 						</figure>
 					{:else if b.type === 'embed'}
-						<div class="nb-card">
+						{#if showCard}
+							<button
+								class="nb-lc"
+								type="button"
+								tabindex="-1"
+								title="クリックして URL を編集"
+								onclick={() => els.get(b.id)?.focus()}
+							>
+								<LinkCard href={b.url} link={false} />
+							</button>
+						{/if}
+						<!-- カードを見せている間も、入力欄はキーボード移動のために残しておく（見えないだけ） -->
+						<div class="nb-card" class:nb-sr={showCard}>
 							<span class="nb-card-ic" aria-hidden="true"
 								><svg
 									width="18"
@@ -1068,7 +1303,13 @@
 									value={b.url}
 									onchange={(e) => patch(i, { url: e.currentTarget.value.trim() })}
 									onkeydown={(e) => onKey(i, e)}
-									onfocus={() => onFocus(b.id)}
+									onfocus={() => {
+										onFocus(b.id);
+										editingUrl = b.id;
+									}}
+									onblur={() => {
+										if (editingUrl === b.id) editingUrl = null;
+									}}
 									use:reg={b.id}
 								/>
 								{#if /^https?:\/\/\S+$/.test(b.url)}<span class="nb-card-h"
@@ -1076,9 +1317,6 @@
 									>{/if}
 							</span>
 						</div>
-						{#if !yt && /^https?:\/\/\S+$/.test(b.url)}
-							<div class="nb-lc"><LinkCard href={b.url} /></div>
-						{/if}
 						{#if yt}
 							<div class="nb-yt">
 								<iframe
@@ -1417,6 +1655,14 @@
 	.nb-t-h3 {
 		margin-top: 14px;
 	}
+	.nb-t-h4 {
+		margin-top: 10px;
+	}
+	.nb-t-math,
+	.nb-t-table {
+		margin-top: 8px;
+		margin-bottom: 8px;
+	}
 	.nb-t-code,
 	.nb-t-img,
 	.nb-t-quote {
@@ -1530,6 +1776,110 @@
 		line-height: 1.4;
 		color: var(--color-pine);
 	}
+	.nb-h4 {
+		font-size: 16.5px;
+		font-weight: 700;
+		line-height: 1.5;
+		color: #3d372e;
+	}
+	.nb-math {
+		position: relative;
+		background: #f4f1eb;
+		border-radius: 6px;
+		padding: 30px 16px 14px;
+	}
+	.nb-math-l {
+		position: absolute;
+		top: 8px;
+		left: 16px;
+		font-family: var(--font-display);
+		font-size: 12px;
+		font-weight: 700;
+		color: #6b6458;
+	}
+	.nb-math-pv {
+		margin-top: 10px;
+		padding: 12px;
+		border-radius: 6px;
+		background: #fff;
+		overflow-x: auto;
+	}
+	.nb-math-pv :global(.katex-display) {
+		margin: 0;
+	}
+	.nb-tscroll {
+		overflow-x: auto;
+		border-radius: 8px;
+		/* セルの背景で隠れないよう、影ではなく枠線で囲む */
+		border: 1px solid #e2dbcf;
+	}
+	.nb-table table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+	.nb-table th,
+	.nb-table td {
+		padding: 0;
+		border-bottom: 1px solid #e2dbcf;
+		min-width: 110px;
+	}
+	.nb-table th + th,
+	.nb-table td + td {
+		border-left: 1px solid #e2dbcf;
+	}
+	.nb-table tbody tr:last-child td {
+		border-bottom: 0;
+	}
+	.nb-table th {
+		background: #f7f3ec;
+	}
+	.nb-cell {
+		display: block;
+		width: 100%;
+		padding: 9px 12px;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		font-size: 15px;
+		color: inherit;
+		outline: none;
+	}
+	.nb-table th .nb-cell {
+		font-weight: 700;
+		color: var(--color-pine);
+	}
+	.nb-cell:focus {
+		background: #fff;
+		box-shadow: inset 0 0 0 1.5px var(--color-pine);
+	}
+	.nb-tbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-top: 6px;
+	}
+	.nb-tbar button {
+		padding: 3px 10px;
+		border-radius: 999px;
+		border: 1px solid #e2dbcf;
+		background: #fff;
+		font-size: 12px;
+		font-weight: 700;
+		color: #3d372e;
+		cursor: pointer;
+	}
+	.nb-tbar button:hover:not(:disabled) {
+		border-color: var(--color-pine);
+	}
+	.nb-tbar button:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.nb-tbar-h {
+		font-size: 11.5px;
+		color: #6b6458;
+	}
 	.nb-code {
 		position: relative;
 		background: #f4f1eb;
@@ -1579,10 +1929,26 @@
 		background: #000;
 	}
 	.nb-lc {
-		margin-top: 8px;
+		display: block;
+		width: 100%;
+		padding: 0;
+		border: 0;
+		background: none;
+		text-align: left;
+		font: inherit;
+		cursor: text;
 	}
 	.nb-lc :global(.lc) {
 		margin: 0;
+	}
+	/* 見えないが、フォーカスはできる */
+	.nb-sr {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 	.nb-yt {
 		position: relative;

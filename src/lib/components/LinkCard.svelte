@@ -2,7 +2,14 @@
 	import { hostOf } from '#lib/markdown.ts';
 	import { loadOgp, type Ogp } from '#lib/ogp.ts';
 
-	let { href }: { href: string } = $props();
+	let {
+		href,
+		link = true
+	}: {
+		href: string;
+		/** false のときはリンクにしない（エディタの中で、クリックを URL の編集に使うため）。 */
+		link?: boolean;
+	} = $props();
 
 	/** undefined は読み込み中、null は取れなかった。 */
 	let og = $state<Ogp | null | undefined>(undefined);
@@ -23,7 +30,14 @@
 	});
 </script>
 
-<a class="lc" class:lc-loading={og === undefined} {href} target="_blank" rel="noopener noreferrer">
+<svelte:element
+	this={link ? 'a' : 'span'}
+	class="lc"
+	class:lc-loading={og === undefined}
+	href={link ? href : undefined}
+	target={link ? '_blank' : undefined}
+	rel={link ? 'noopener noreferrer' : undefined}
+>
 	<span class="lc-b">
 		{#if og === undefined}
 			<span class="lc-sk lc-sk-t"></span>
@@ -49,7 +63,7 @@
 			/>
 		</span>
 	{/if}
-</a>
+</svelte:element>
 
 <style>
 	.lc {

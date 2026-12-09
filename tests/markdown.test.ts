@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { inline, parse, serialize, toView, youtubeOf } from '../src/lib/markdown.ts';
+import {
+	inline,
+	parse,
+	parseTable,
+	serialize,
+	tableText,
+	toView,
+	youtubeOf
+} from '../src/lib/markdown.ts';
 import { mimeOf, safeName } from '../src/lib/upload.ts';
 
 const strip = (md: string) => parse(md).map(({ id: _id, ...b }) => b);
@@ -200,4 +208,80 @@ test('YouTube の URL は埋め込みプレーヤーにする', () => {
 	const { view } = toView(parse(md));
 	expect(view[0]).toEqual({ kind: 'youtube', id, start: 0, href: `https://youtu.be/${id}` });
 	expect(view[1]).toMatchObject({ kind: 'embed', href: 'https://example.com/a' });
+});
+
+test('parse はブロックの開始行を、toView は元のブロック番号を返す', () => {
+	const md = '# 見出し\n\n段落\n2行目\n\n- a\n- b\n\n```\ncode\n```\n\nhttps://e.com';
+	const lines: number[] = [];
+	const blocks = parse(md, lines);
+	expect(blocks.map((b) => b.type)).toEqual(['h1', 'p', 'ul', 'ul', 'code', 'embed']);
+	expect(lines).toEqual([0, 2, 5, 6, 8, 12]);
+	// リストの2項目は1つにまとまるので、view は5つ。
+	expect(toView(blocks).src).toEqual([0, 1, 2, 4, 5]);
+});
+
+test('#### は見出し4', () => {
+	expect(strip('#### 小さな見出し')).toEqual([
+		{ type: 'h4', text: '小さな見出し', lang: '', url: '', cite: '', align: '' }
+	]);
+	expect(serialize(parse('#### a'))).toBe('#### a');
+	// h4 は目次に入れない
+	expect(toView(parse('## A\n\n#### B')).toc.map((t) => t.text)).toEqual(['A']);
+});
+
+test('$$ で囲んだ行は数式ブロック（1行でも複数行でも）', () => {
+	const md = '前\n\n$$\n\\int_0^1 x\\,dx\n= \\frac12\n$$\n\n$$ E = mc^2 $$\n\n後';
+	const bs = parse(md);
+	expect(bs.map((b) => [b.type, b.text])).toEqual([
+		['p', '前'],
+		['math', '\\int_0^1 x\\,dx\n= \\frac12'],
+		['math', 'E = mc^2'],
+		['p', '後']
+	]);
+	expect(parse(serialize(bs)).map((b) => [b.type, b.text])).toEqual(
+		bs.map((b) => [b.type, b.text])
+	);
+});
+
+test('$…$ は行内の数式。金額や \\$ は数式にしない', () => {
+	expect(inline('式 $a^2+b^2$ です')).toEqual([
+		{ text: '式 ', cls: '', href: null },
+		{ text: 'a^2+b^2', cls: 'i-m', href: null },
+		{ text: ' です', cls: '', href: null }
+	]);
+	expect(inline('$5 と $10 の差').every((s) => s.cls === '')).toBe(true);
+	expect(
+		inline('\\$5 です')
+			.map((s) => s.text)
+			.join('')
+	).toBe('$5 です');
+	expect(inline('`$x$` はコード')[0]).toEqual({ text: '$x$', cls: 'i-c', href: null });
+});
+
+test('| の表はテーブルになる', () => {
+	const md = [
+		'| 状態 | val bits/word |',
+		'|---|---|',
+		'| 緩和したまま(学習中の連続な状態) | 8.28 |',
+		'| Hard にしたもの | 8.55 |',
+		'| STE の段階に入った後 | **9.0** |'
+	].join('\n');
+	const bs = parse(`前の段落\n\n${md}\n\n後`);
+	expect(bs.map((b) => b.type)).toEqual(['p', 'table', 'p']);
+	expect(serialize(bs)).toBe(`前の段落\n\n${md}\n\n後`);
+	const v = toView(bs).view[1];
+	expect(v.kind).toBe('table');
+	if (v.kind !== 'table') return;
+	expect(v.head.map((c) => c[0].text)).toEqual(['状態', 'val bits/word']);
+	expect(v.rows).toHaveLength(3);
+	expect(v.rows[2][1]).toEqual([{ text: '9.0', cls: 'i-b', href: null }]);
+});
+
+test('表の揃え・| のエスケープ・列数のずれ', () => {
+	const t = parseTable('| a | b | c |\n|:--|:-:|--:|\n| x \\| y | 1 |');
+	expect(t.align).toEqual(['left', 'center', 'right']);
+	expect(t.rows).toEqual([['x | y', '1', '']]);
+	expect(parseTable(tableText(t))).toEqual(t);
+	// 区切りの行がない | の行は、表ではなく段落
+	expect(parse('| a | b |\n| c | d |').map((b) => b.type)).toEqual(['p']);
 });

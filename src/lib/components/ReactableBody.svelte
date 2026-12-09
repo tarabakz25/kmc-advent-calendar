@@ -265,9 +265,9 @@
 
 	function onMenu(e: MouseEvent) {
 		if (!reactions || !loggedIn) return;
-		// リンク・画像・選択中の文字などは、ブラウザのメニュー（コピーなど）を残す。
+		// リンク・画像・数式・選択中の文字などは、ブラウザのメニュー（コピーなど）を残す。
 		const t = e.target as Element | null;
-		if (!t?.closest('.md') || t.closest('a, img, video, iframe, button')) return;
+		if (!t?.closest('.md') || t.closest('a, img, video, iframe, button, .katex')) return;
 		// Mac では右クリックした単語が自動で選ばれるので、その選択は無視する（前から選んでいたときだけ残す）。
 		if (e.shiftKey || selectedBefore) return;
 		const pos = posAt(e.clientX, e.clientY);

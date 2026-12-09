@@ -1,5 +1,7 @@
 <script lang="ts">
+	import 'katex/dist/katex.min.css';
 	import type { Seg, ViewBlock } from '#lib/markdown.ts';
+	import { texHtml } from '#lib/math.ts';
 	import LinkCard from './LinkCard.svelte';
 
 	let {
@@ -12,13 +14,16 @@
 	} = $props();
 
 	// ページの h1 は記事タイトルなので、本文の見出しは h2 から始める。
-	const TAG = { h1: 'h2', h2: 'h2', h3: 'h3' } as const;
+	const TAG = { h1: 'h2', h2: 'h2', h3: 'h3', h4: 'h4' } as const;
 </script>
 
 {#snippet segs(list: Seg[])}
 	{#each list as s, i (i)}
 		{#if s.href}
 			<a href={s.href} target="_blank" rel="noopener noreferrer">{s.text}</a>
+		{:else if s.cls === 'i-m'}
+			<!-- KaTeX の出力（trust: false なので安全） -->
+			<span class="i-m">{@html texHtml(s.text)}</span>
 		{:else if s.cls}
 			<span class={s.cls}>{s.text}</span>
 		{:else}
@@ -27,9 +32,10 @@
 	{/each}
 {/snippet}
 
+<!-- compact のときは view 1つにつき要素を必ず1つ出す（エディタのプレビュー追従が、この順番に頼っている）。 -->
 <div class="md" class:compact>
 	{#each view as x, i (i)}
-		{#if x.kind === 'h1' || x.kind === 'h2' || x.kind === 'h3'}
+		{#if x.kind === 'h1' || x.kind === 'h2' || x.kind === 'h3' || x.kind === 'h4'}
 			<svelte:element this={TAG[x.kind]} class="m-{x.kind}" id={x.anchor || undefined}
 				>{@render segs(x.segs)}</svelte:element
 			>
@@ -56,6 +62,28 @@
 		{:else if x.kind === 'code'}
 			<pre class="m-pre">{#if x.lang}<span class="m-lang">{x.lang}</span>{/if}<code>{x.text}</code
 				></pre>
+		{:else if x.kind === 'math'}
+			<div class="m-math">{@html texHtml(x.tex, true)}</div>
+		{:else if x.kind === 'table'}
+			<div class="m-table">
+				<table>
+					<thead>
+						<tr>
+							{#each x.head as c, k (k)}<th style:text-align={x.align[k] || null}
+									>{@render segs(c)}</th
+								>{/each}
+						</tr>
+					</thead>
+					<tbody>
+						{#each x.rows as r, ri (ri)}
+							<tr>
+								{#each r as c, k (k)}<td style:text-align={x.align[k] || null}>{@render segs(c)}</td
+									>{/each}
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		{:else if x.kind === 'img'}
 			{#if x.url}
 				<figure class="m-img">
@@ -162,6 +190,62 @@
 		line-height: 1.5;
 		font-weight: 700;
 		color: var(--color-pine);
+	}
+	.m-h4 {
+		scroll-margin-top: 16px;
+		margin: 22px 0 8px;
+		font-size: 16.5px;
+		line-height: 1.55;
+		font-weight: 700;
+		color: #3d372e;
+	}
+	.m-math {
+		margin: 0 0 18px;
+		padding: 4px 0;
+		overflow-x: auto;
+		overflow-y: hidden;
+	}
+	.m-math :global(.katex-display) {
+		margin: 0;
+	}
+	.md :global(.i-m .katex) {
+		font-size: 1.05em;
+	}
+	.m-table {
+		margin: 0 0 20px;
+		overflow-x: auto;
+		border-radius: 8px;
+		/* セルの背景で隠れないよう、影ではなく枠線で囲む */
+		border: 1px solid var(--color-line);
+	}
+	.m-table table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 15px;
+		line-height: 1.6;
+	}
+	.m-table th,
+	.m-table td {
+		padding: 10px 14px;
+		text-align: left;
+		vertical-align: top;
+		border-bottom: 1px solid var(--color-line);
+	}
+	.m-table th + th,
+	.m-table td + td {
+		border-left: 1px solid var(--color-line);
+	}
+	.m-table th {
+		background: #f7f3ec;
+		font-weight: 700;
+		color: var(--color-pine);
+		white-space: nowrap;
+	}
+	.m-table tbody tr:last-child td {
+		border-bottom: 0;
+	}
+	.m-table tbody tr:nth-child(even) td {
+		background: #fcfaf6;
 	}
 	.m-p {
 		margin: 0 0 18px;
