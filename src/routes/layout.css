@@ -448,8 +448,15 @@ a:hover {
 	margin-left: -50vw;
 	width: 100vw;
 	height: 100%;
+	overflow: hidden;
 	pointer-events: none;
 	z-index: 0;
+}
+/* 同じ大きさの絵を縦に並べて、長いページでも下まで繰り返す */
+.bd-tile {
+	display: block;
+	width: 100%;
+	height: var(--bd-tile);
 }
 .bd-spin {
 	animation: bdspin 90s linear infinite;
