@@ -13,6 +13,7 @@
 		type BlockType,
 		youtubeOf
 	} from '#lib/markdown.ts';
+	import LinkCard from './LinkCard.svelte';
 	import { filesOf, isMediaMime, isTextImport, mimeOf, uploadFile } from '#lib/upload.ts';
 
 	/**
@@ -1075,6 +1076,9 @@
 									>{/if}
 							</span>
 						</div>
+						{#if !yt && /^https?:\/\/\S+$/.test(b.url)}
+							<div class="nb-lc"><LinkCard href={b.url} /></div>
+						{/if}
 						{#if yt}
 							<div class="nb-yt">
 								<iframe
@@ -1573,6 +1577,12 @@
 		max-height: 60vh;
 		border-radius: 4px;
 		background: #000;
+	}
+	.nb-lc {
+		margin-top: 8px;
+	}
+	.nb-lc :global(.lc) {
+		margin: 0;
 	}
 	.nb-yt {
 		position: relative;

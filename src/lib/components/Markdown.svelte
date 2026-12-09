@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Seg, ViewBlock } from '#lib/markdown.ts';
+	import LinkCard from './LinkCard.svelte';
 
 	let {
 		view,
@@ -87,32 +88,7 @@
 			</figure>
 		{:else if x.kind === 'embed'}
 			{#if x.href}
-				<a class="m-embed" href={x.href} target="_blank" rel="noopener noreferrer">
-					<span class="m-embed-ic" aria-hidden="true"
-						><svg
-							width="20"
-							height="20"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="1.8"
-							><circle cx="12" cy="12" r="9"></circle><path
-								d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"
-							></path></svg
-						></span
-					>
-					<span class="m-embed-t"><b>{x.host}</b><span>{x.href}</span></span>
-					<svg
-						class="m-go"
-						width="16"
-						height="16"
-						viewBox="0 0 16 16"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="1.8"
-						aria-hidden="true"><path d="M5 11L11 5M6 5h5v5"></path></svg
-					>
-				</a>
+				<LinkCard href={x.href} />
 			{:else if compact}
 				<div class="m-imgph m-ph-s">URL（https://…）を入力するとカードで表示されます</div>
 			{/if}
@@ -313,7 +289,6 @@
 		white-space: normal;
 	}
 	/* 本文のリンク（.md a）の下線・色を打ち消す */
-	.md .m-embed,
 	.md .m-file {
 		display: flex;
 		align-items: center;
@@ -329,13 +304,11 @@
 			box-shadow 0.2s,
 			transform 0.2s;
 	}
-	.md .m-embed:hover,
 	.md .m-file:hover {
 		box-shadow: inset 0 0 0 1.5px var(--color-pine);
 		transform: translateY(-1px);
 		color: var(--color-ink);
 	}
-	.m-embed-ic,
 	.m-file-ext {
 		flex: none;
 		width: 44px;
@@ -344,10 +317,6 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-	}
-	.m-embed-ic {
-		background: var(--color-cream);
-		color: var(--color-pine);
 	}
 	.m-file-ext {
 		background: var(--color-pine);
