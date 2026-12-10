@@ -9,6 +9,7 @@
 	import Avatar from '#lib/components/Avatar.svelte';
 	import BlockEditor from '#lib/components/BlockEditor.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
+	import { lineTops, mapScroll, tidyPairs, type Pair } from '#lib/scroll-sync.ts';
 	import { filesOf, isTextImport, uploadFile } from '#lib/upload.ts';
 	import type { PageProps } from './$types';
 
@@ -102,6 +103,54 @@
 			if (r.top >= box.top && r.bottom <= box.bottom) return;
 			if (r.top < box.top && r.bottom > box.top + box.height * 0.5) return;
 			sc.scrollTo({ top: sc.scrollTop + r.top - box.top - box.height * 0.3, behavior });
+		});
+	}
+
+	// ───── Markdown モードで、スクロールも合わせる ─────
+	/**
+	 * いま人が動かしている側。ホイール・タッチ・クリック・キー入力のあった側だけを動かす元にし、
+	 * こちらで動かした側のスクロール（の通知）では、もう片方を動かし返さない。
+	 */
+	let driver: 'md' | 'pv' | null = null;
+	let scrollRaf = 0;
+	/** エディタ側の行の高さは測るのが重いので、本文と幅が同じあいだは使い回す。 */
+	let topsCache: { key: string; tops: number[] } | null = null;
+
+	function scrollPairs(): Pair[] | null {
+		const sc = pvScroll;
+		const els = sc?.querySelector('.md')?.children;
+		if (!ta || !sc || !els) return null;
+		const starts: number[] = [];
+		parse(md, starts);
+		const lines = pv.src.map((bi) => starts[bi] ?? 0);
+		const key = `${ta.clientWidth}\n${md}`;
+		if (topsCache?.key !== key) topsCache = { key, tops: lineTops(ta, md, lines) };
+		const { tops } = topsCache;
+		// プレビュー側は画像やリンクカードの読み込みで高さが変わるので、毎回測る。
+		const base = sc.getBoundingClientRect().top - sc.scrollTop;
+		const raw: Pair[] = lines.map((_, v) => [
+			tops[v],
+			els[v] ? els[v].getBoundingClientRect().top - base : 0
+		]);
+		return tidyPairs(raw, ta.scrollHeight - ta.clientHeight, sc.scrollHeight - sc.clientHeight);
+	}
+
+	/** その側をホイール・タッチ・クリック・キーで触ったら、そちらを動かす元にする。 */
+	function drives(node: HTMLElement, side: 'md' | 'pv') {
+		const on = () => (driver = side);
+		const evs = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+		for (const ev of evs) node.addEventListener(ev, on, { passive: true });
+		return { destroy: () => evs.forEach((ev) => node.removeEventListener(ev, on)) };
+	}
+
+	function onPaneScroll(from: 'md' | 'pv') {
+		if (driver !== from || !preview || mode !== 'md') return;
+		cancelAnimationFrame(scrollRaf);
+		scrollRaf = requestAnimationFrame(() => {
+			const pairs = scrollPairs();
+			if (!pairs || !ta || !pvScroll) return;
+			if (from === 'md') pvScroll.scrollTop = mapScroll(pairs, ta.scrollTop, 0);
+			else ta.scrollTop = mapScroll(pairs, pvScroll.scrollTop, 1);
 		});
 	}
 
@@ -709,6 +758,8 @@
 						}}
 						onfocus={syncPreview}
 						onkeydown={onMdKey}
+						use:drives={'md'}
+						onscroll={() => onPaneScroll('md')}
 						onpaste={onMdPaste}
 						ondrop={onMdDrop}
 						bind:this={ta}></textarea>
@@ -771,7 +822,12 @@
 					<div class="pane-h">
 						<span class="pane-t">PREVIEW</span><span class="hint">公開時の見え方</span>
 					</div>
-					<div class="scroll" bind:this={pvScroll}>
+					<div
+						class="scroll"
+						bind:this={pvScroll}
+						use:drives={'pv'}
+						onscroll={() => onPaneScroll('pv')}
+					>
 						<article class="pv">
 							<h2 class="pv-title" class:pv-ph={!title.trim()}>
 								{title.trim() || 'タイトル未設定'}
