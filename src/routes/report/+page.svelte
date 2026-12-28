@@ -44,7 +44,7 @@
 	let playing = $state(true);
 	/** シーンに入り直したらバーのアニメーションをやり直すためのキー。 */
 	let nonce = $state(0);
-	let counts = $state([0, 0, 0, 0]);
+	let counts = $state([0, 0, 0, 0, 0, 0, 0]);
 	let backReady = $state(false);
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -75,7 +75,7 @@
 		if (from !== i) outTimer = setTimeout(() => (out = null), 750);
 		schedule(durOf(i));
 		counts[i] = 0;
-		const target = i === 1 ? st.published : i === 2 ? st.writers.length : i === 3 ? st.coverage : 0;
+		const target = i === 1 || i === 5 ? st.published : i === 2 ? st.writers.length : i === 3 ? st.coverage : 0;
 		countUp(target, i === 3 ? 2000 : 300, i);
 		if (i === 2) startPhys(1500);
 		else stopPhys();
@@ -288,12 +288,25 @@
 
 	const PAV_BG = ['#F3EEE6', '#CFE3D3', '#F3C65A', 'var(--accent)'];
 
-	const summary = $derived([
-		{ k: '公開された記事', v: st.published, u: '本' },
-		{ k: '書いてくれた人', v: st.writers.length, u: '人' },
-		{ k: '埋まった日', v: st.coverage, u: '%' },
-		{ k: 'いちばん多かったジャンル', v: st.topGenre?.label ?? '—', u: null }
-	]);
+	/* まとめ（ベント） */
+	const smTiles = $derived(
+		st.dayStates.map((s, k) => ({
+			cls: s === 'done' ? 'mz mz-p' : s === 'res' ? 'mz mz-r' : 'mz',
+			d: `${(0.9 + k * 0.035).toFixed(3)}s`
+		}))
+	);
+	const SM_AV = [['#0F3B3A', '#F3EEE6'], [ACCENT, '#1B1B1B'], ['#F3C65A', '#1B1B1B'], ['#FFFFFF', '#0F3B3A'], ['#3B82C4', '#FFFFFF']];
+	const smAvs = $derived(
+		st.writers.slice(0, 5).map((w, k) => ({ ...w, bg: SM_AV[k][0], fg: SM_AV[k][1], d: `${(1.0 + k * 0.12).toFixed(2)}s` }))
+	);
+	const smSegs = $derived(
+		st.genres.filter((g) => g.n > 0).map((g, k) => ({ ...g, d: `${(1.2 + k * 0.15).toFixed(2)}s` }))
+	);
+	const smDots = $derived(
+		st.dayStates.map((s, k) => ({ left: `${((k / (DAYS - 1)) * 100).toFixed(2)}%`, on: s === 'done', d: `${(1.5 + k * 0.05).toFixed(2)}s` }))
+	);
+	const tlFrom = $derived(st.first ? `${(((st.first.day - 1) / (DAYS - 1)) * 100).toFixed(2)}%` : '0%');
+	const tlWidth = $derived(st.first && st.last ? `${(((st.last.day - st.first.day) / (DAYS - 1)) * 100).toFixed(2)}%` : '0%');
 
 	function mkRain(n: number, start: number, cs: string[]) {
 		return Array.from({ length: n }, (_, k) => ({
@@ -483,22 +496,86 @@
 	{/if}
 
 	{#if show(5)}
-		<section class="sc bg-pine tx-slide {exiting(5)}" aria-label="まとめ">
-			<span class="kick in1">SUMMARY</span>
-			<p class="lead in1">{year} 年のアドベントカレンダーのまとめ</p>
-			<div class="sgrid">
-				{#each summary as m, k (k)}
-					<div class="scard flipin" style="animation-delay: {(0.5 + k * 0.3).toFixed(1)}s">
-						<span class="hk">{m.k}</span>
-						{#if m.u !== null}
-							<span class="snum">{m.v}<small>{m.u}</small></span>
-						{:else}
-							<span class="snum snum-t">{m.v}</span>
-						{/if}
-					</div>
-				{/each}
+		<section class="sc bg-pine tx-slide sm {exiting(5)}" aria-label="まとめ">
+			<svg class="sm-deco" viewBox="0 0 1280 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+				<defs><pattern id="smdots" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.3" fill="#CFE3D3" opacity=".12"></circle></pattern></defs>
+				<rect width="1280" height="800" fill="url(#smdots)"></rect>
+				<g class="sm-spin" style="transform-origin: 1240px 90px"><circle cx="1240" cy="90" r="170" fill="none" stroke="#CFE3D3" stroke-width="40" stroke-dasharray="2 20" opacity=".35"></circle></g>
+				<path d="M0 800V600A200 200 0 0 1 200 800Z" fill="var(--accent)" opacity=".18"></path>
+				<g fill="none" stroke="#F3C65A" stroke-width="2" opacity=".55"><path d="M86 120v26M73 133h26"></path><path d="M1190 700v20M1180 710h20"></path></g>
+			</svg>
+			<div class="sm-head">
+				<span class="kick in1">SUMMARY · DEC 01 — 25</span>
+				<h2 class="sm-title in1">{year}, <em>wrapped.</em></h2>
 			</div>
-			<p class="sub in4" style="animation-delay: 2.2s">25 日間、カレンダーを一緒に埋めてくれてありがとうございました。</p>
+			<div class="bento">
+				<div class="tile t-a" style="animation-delay: .35s">
+					<span class="tk"><span>PUBLISHED</span><span>公開された記事</span></span>
+					<div class="pp" aria-hidden="true"><i></i><i></i><i></i></div>
+					<span class="t-big">{counts[5]}</span>
+					<span class="t-cap">本の記事が<br />カレンダーに並びました</span>
+					{#if st.filled > st.published}<span class="t-note">予約中を含めると {st.filled} 本</span>{/if}
+				</div>
+				<div class="tile t-b" style="animation-delay: .5s">
+					<span class="tk"><span>COVERAGE</span><span>埋まった日</span></span>
+					<div class="t-row">
+						<div class="t-col">
+							<span class="t-num">{st.coverage}<small>%</small></span>
+							<span class="mz-lg"><span><i></i>公開</span><span><i class="r"></i>予約</span></span>
+						</div>
+						<div class="mz-g" aria-hidden="true">
+							{#each smTiles as t, k (k)}<span class={t.cls} style="animation-delay: {t.d}"></span>{/each}
+						</div>
+					</div>
+				</div>
+				<div class="tile t-c" style="animation-delay: .65s">
+					<span class="tk"><span>WRITERS</span><span>書いてくれた人</span></span>
+					<div class="t-row">
+						<span class="t-num">{st.writers.length}<small>人</small></span>
+						<div class="avs2" aria-hidden="true">
+							{#each smAvs as a, k (k)}
+								<span class="av2" style="background: {a.bg}; color: {a.fg}; animation-delay: {a.d}">
+									{#if a.image && !broken[k]}
+										<img src={a.image} alt="" referrerpolicy="no-referrer" draggable="false" onerror={() => (broken[k] = true)} />
+									{:else}
+										{initialOf(a.name)}
+									{/if}
+								</span>
+							{/each}
+							{#if st.writers.length > 5}
+								<span class="av2 av2-more" style="animation-delay: {(1.0 + 5 * 0.12).toFixed(2)}s">+{st.writers.length - 5}</span>
+							{/if}
+						</div>
+					</div>
+				</div>
+				<div class="tile t-d" style="animation-delay: .8s">
+					<span class="tk"><span>GENRES</span><span>ジャンル</span></span>
+					<span class="t-top">
+						<svg width="26" height="20" viewBox="0 0 56 44" aria-hidden="true"><path d="M4 14l12 12L28 4l12 22 12-12-5 26H9z" fill="currentColor"></path></svg>
+						{st.topGenre?.label ?? '—'}
+					</span>
+					<div class="t-foot">
+						<div class="gstack" aria-hidden="true">
+							{#each smSegs as g (g.key)}<span class="gseg" style="flex: {g.n} 1 0; background: {g.color}; animation-delay: {g.d}"></span>{/each}
+						</div>
+						<div class="glg">
+							{#each smSegs as g (g.key)}<span style="--g: {g.color}"><i></i>{g.label} {g.n}</span>{/each}
+						</div>
+					</div>
+				</div>
+				<div class="tile t-e" style="animation-delay: .95s">
+					<span class="tk"><span>FIRST → LAST</span><span>最初と最後</span></span>
+					<div class="fl">
+						<div><b>DAY {st.first ? pad(st.first.day) : '--'}</b><span>{st.first?.title ?? 'まだ記事がありません'}</span></div>
+						<div class="r"><b>DAY {st.last ? pad(st.last.day) : '--'}</b><span>{st.last?.title ?? ''}</span></div>
+					</div>
+					<div class="tl" aria-hidden="true">
+						<span class="tl-line"></span>
+						<span class="tl-run" style="left: {tlFrom}; width: {tlWidth}"></span>
+						{#each smDots as d, k (k)}<span class="tl-d" class:tl-on={d.on} style="left: {d.left}; animation-delay: {d.d}"></span>{/each}
+					</div>
+				</div>
+			</div>
 		</section>
 	{/if}
 
@@ -611,7 +688,7 @@
 	.title { font-family: 'Space Grotesk', sans-serif; font-size: clamp(64px, 11vw, 140px); font-weight: 700; line-height: 0.9; letter-spacing: -0.03em; margin: 0; }
 	.lead { font-size: clamp(20px, 2.6vw, 32px); font-weight: 900; line-height: 1.4; margin: 0; }
 	.sub { font-size: 15px; line-height: 1.7; opacity: 0.75; margin: 0; }
-	.sc > .kick, .sc > .mega, .sc > .lead, .sc > .sub, .sc > .papers, .sc > .title, .sc > .xtree, .sc > .bigmosaic, .sc > .rate, .sc > .vchart, .sc > .sgrid { position: relative; z-index: 1; }
+	.sc > .kick, .sc > .mega, .sc > .lead, .sc > .sub, .sc > .papers, .sc > .title, .sc > .xtree, .sc > .bigmosaic, .sc > .rate, .sc > .vchart { position: relative; z-index: 1; }
 
 	/* ───── 上のバーと操作 ───── */
 	.bars { position: absolute; top: 9px; left: 24px; right: 24px; display: flex; gap: 6px; z-index: 6; }
@@ -746,21 +823,110 @@
 	.shock { position: absolute; left: 50%; bottom: calc(var(--h) * 2.2px + 70px); width: 80px; height: 80px; margin-left: -40px; border-radius: 50%; border: 4px solid #f3c65a; opacity: 0; animation: ring 1s ease-out forwards; pointer-events: none; }
 	.toplead { opacity: 0; animation: up 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) both; }
 
-	/* ───── まとめ ───── */
-	.sgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; width: min(1000px, 100%); }
-	.scard { border-radius: 16px; padding: 22px 22px 24px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; gap: 18px; min-height: 170px; background: #f3eee6; color: #0f3b3a; box-shadow: 0 30px 60px -30px rgb(0 0 0 / 0.6); }
-	.scard:nth-child(2) { background: var(--accent); color: #1b1b1b; }
-	.scard:nth-child(3) { background: #cfe3d3; color: #0f3b3a; }
-	.scard:nth-child(4) { background: #f3c65a; color: #1b1b1b; }
-	.hk { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; opacity: 0.7; }
-	.snum { font-family: 'Space Grotesk', sans-serif; font-size: clamp(44px, 5.6vw, 72px); font-weight: 700; line-height: 0.85; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-	.snum small { font-size: 0.32em; letter-spacing: 0; margin-left: 4px; font-family: 'Noto Sans JP', sans-serif; font-weight: 900; }
-	.snum-t { font-family: 'Noto Sans JP', sans-serif; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.3; letter-spacing: 0; }
-	.flipin { opacity: 0; transform: perspective(900px) rotateY(-80deg); transform-origin: left center; animation: cardflip 0.9s cubic-bezier(0.2, 0.9, 0.3, 1.1) forwards, float 4s ease-in-out 1.6s infinite; }
-	@keyframes cardflip { to { opacity: 1; transform: perspective(900px) rotateY(0); } }
-	@keyframes float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -10px; } }
-	@media (max-width: 820px) {
-		.sgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	/* ───── まとめ（ベント） ───── */
+	.sm { gap: 20px; padding-top: 80px; padding-bottom: 56px; }
+	.sm-deco { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+	.sm-spin { animation: smspin 80s linear infinite; }
+	@keyframes smspin { to { transform: rotate(360deg); } }
+	.sm-head { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+	.sm-title { margin: 0; font-family: 'Space Grotesk', 'Noto Sans JP', sans-serif; font-size: clamp(40px, 5.2vw, 66px); font-weight: 700; line-height: 0.95; letter-spacing: -0.035em; }
+	.sm-title em { font-style: normal; color: var(--accent); }
+	.bento { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(2, 204px); gap: 12px; width: min(1080px, 100%); text-align: left; }
+	.tile { position: relative; overflow: hidden; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; gap: 10px; opacity: 0; animation: tilein 0.8s cubic-bezier(0.2, 0.9, 0.25, 1) both; box-shadow: 0 30px 60px -34px rgb(0 0 0 / 0.7); }
+	@keyframes tilein { from { opacity: 0; transform: translateY(30px) scale(0.95); } to { opacity: 1; transform: none; } }
+	.t-a { grid-column: 1 / 3; grid-row: 1 / 3; background: var(--accent); color: #1b1b1b; padding: 24px 26px; }
+	.t-b { grid-column: 3 / 5; grid-row: 1; background: #f3eee6; color: #0f3b3a; }
+	.t-c { grid-column: 5 / 7; grid-row: 1; background: #cfe3d3; color: #0f3b3a; }
+	.t-d { grid-column: 3 / 5; grid-row: 2; background: #f3eee6; color: #0f3b3a; }
+	.t-e { grid-column: 5 / 7; grid-row: 2; background: #123f3e; color: #f3eee6; box-shadow: inset 0 0 0 1px rgb(243 238 230 / 0.16), 0 30px 60px -34px rgb(0 0 0 / 0.7); }
+	.tk { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: 'Space Grotesk', 'Noto Sans JP', sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; opacity: 0.72; }
+	.t-big { margin-top: auto; font-family: 'Space Grotesk', sans-serif; font-size: clamp(120px, 15vw, 210px); font-weight: 700; line-height: 0.78; letter-spacing: -0.07em; font-variant-numeric: tabular-nums; }
+	.t-cap { font-size: 20px; font-weight: 900; line-height: 1.35; }
+	.t-note { font-size: 13px; font-weight: 700; opacity: 0.7; }
+	.t-num { flex: none; white-space: nowrap; font-family: 'Space Grotesk', sans-serif; font-size: 52px; font-weight: 700; line-height: 0.85; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+	.t-num small { font-family: 'Noto Sans JP', sans-serif; font-size: 16px; font-weight: 900; letter-spacing: 0; margin-left: 4px; }
+	.t-row { margin-top: auto; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 12px; }
+	.t-col, .t-foot { display: flex; flex-direction: column; gap: 10px; }
+	.t-foot { margin-top: auto; }
+	.pp { position: absolute; top: 22px; right: 24px; width: 96px; height: 112px; }
+	.pp i { position: absolute; inset: 0; border-radius: 10px; background: #fff; box-shadow: 0 10px 24px -12px rgb(0 0 0 / 0.45); opacity: 0; animation: ppin 0.7s cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+	.pp i::before { content: ''; position: absolute; left: 14px; right: 14px; top: 18px; height: 6px; border-radius: 3px; background: #1b1b1b; opacity: 0.85; box-shadow: 0 16px 0 -1px rgb(27 27 27 / 0.25), 0 28px 0 -1px rgb(27 27 27 / 0.25), 0 40px 0 -1px rgb(27 27 27 / 0.25); }
+	.pp i:nth-child(1) { transform: rotate(-12deg) translate(-10px, 6px); animation-delay: 0.9s; background: #f3eee6; }
+	.pp i:nth-child(2) { transform: rotate(6deg) translate(6px, 2px); animation-delay: 1.05s; background: #cfe3d3; }
+	.pp i:nth-child(3) { transform: rotate(-2deg); animation-delay: 1.2s; }
+	@keyframes ppin { from { opacity: 0; translate: 0 -30px; } to { opacity: 1; translate: 0 0; } }
+	.mz-g { display: grid; grid-template-columns: repeat(5, 16px); gap: 5px; }
+	.mz { width: 16px; height: 16px; border-radius: 5px; background: rgb(15 59 58 / 0.1); transform: scale(0); animation: mzin 0.45s cubic-bezier(0.3, 1.7, 0.5, 1) both; }
+	.mz-p { background: #0f3b3a; }
+	.mz-r { background: transparent; box-shadow: inset 0 0 0 2px #0f3b3a; }
+	@keyframes mzin { to { transform: scale(1); } }
+	.mz-lg { display: flex; gap: 12px; font-size: 11px; font-weight: 700; opacity: 0.75; }
+	.mz-lg span { display: inline-flex; align-items: center; gap: 5px; }
+	.mz-lg i { width: 9px; height: 9px; border-radius: 3px; background: #0f3b3a; }
+	.mz-lg i.r { background: transparent; box-shadow: inset 0 0 0 1.5px #0f3b3a; }
+	.avs2 { display: flex; padding-left: 12px; }
+	.av2 { width: 40px; height: 40px; margin-left: -12px; border-radius: 50%; border: 3px solid #cfe3d3; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; opacity: 0; animation: avin 0.55s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+	.av2 img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+	.av2-more { background: #0f3b3a; color: #f3eee6; font-size: 13px; }
+	@keyframes avin { from { opacity: 0; transform: translateY(-26px) scale(0.6); } to { opacity: 1; transform: none; } }
+	.gstack { display: flex; gap: 3px; height: 16px; border-radius: 99px; overflow: hidden; background: rgb(15 59 58 / 0.08); }
+	.gseg { height: 100%; min-width: 6px; animation: segw 1.1s cubic-bezier(0.2, 0.9, 0.25, 1) both; }
+	.gseg:first-child { border-radius: 99px 0 0 99px; }
+	.gseg:last-child { border-radius: 0 99px 99px 0; }
+	.gseg:only-child { border-radius: 99px; }
+	@keyframes segw { from { flex-grow: 0; min-width: 0; } }
+	.glg { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; font-weight: 700; }
+	.glg span { display: inline-flex; align-items: center; gap: 6px; }
+	.glg i { width: 9px; height: 9px; border-radius: 50%; background: var(--g); }
+	.t-top { display: flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 900; line-height: 1.25; }
+	.t-top svg { flex: none; color: #e8b04a; }
+	.tl { position: relative; height: 30px; margin: auto 6px 0; }
+	.tl-line { position: absolute; left: 0; right: 0; top: 14px; height: 2px; border-radius: 2px; background: rgb(243 238 230 / 0.18); }
+	.tl-run { position: absolute; top: 14px; height: 2px; border-radius: 2px; background: #f3c65a; transform-origin: left; animation: tlrun 1.4s cubic-bezier(0.3, 0.8, 0.3, 1) 1.5s both; }
+	@keyframes tlrun { from { transform: scaleX(0); } }
+	.tl-d { position: absolute; top: 10px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: rgb(243 238 230 / 0.22); }
+	.tl-on { background: #f3c65a; box-shadow: 0 0 0 4px rgb(243 198 90 / 0.18); animation: dotin 0.45s cubic-bezier(0.3, 1.7, 0.5, 1) both; }
+	@keyframes dotin { from { transform: scale(0); } }
+	.fl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+	.fl b { display: block; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; color: #f3c65a; line-height: 1; }
+	.fl span { margin-top: 6px; font-size: 12px; line-height: 1.45; opacity: 0.85; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+	.fl .r { text-align: right; }
+	.exiting .tile, .exiting .sm-head { animation: txtout 0.45s cubic-bezier(0.5, 0, 0.75, 0) forwards !important; }
+	@media (max-width: 900px) {
+		.bento { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; }
+		.t-a { grid-column: 1 / -1; grid-row: auto; min-height: 200px; }
+		.t-b, .t-c, .t-d, .t-e { grid-column: auto; grid-row: auto; min-height: 170px; }
+		.t-big { font-size: 110px; }
+	}
+	@media (max-width: 640px) {
+		/* スマホでは画面に収まるよう、タイルを詰める。 */
+		.sm { gap: 14px; padding: 64px 16px 24px; }
+		.sm-title { font-size: 34px; }
+		.bento { gap: 8px; }
+		.tile { border-radius: 16px; padding: 12px 14px; gap: 6px; }
+		.t-a { min-height: 150px; padding: 14px 16px; }
+		.t-b, .t-c, .t-d, .t-e { min-height: 128px; }
+		.t-big { font-size: 84px; }
+		.t-cap { font-size: 15px; }
+		.pp { top: 14px; right: 16px; width: 64px; height: 76px; }
+		.tk { font-size: 10px; letter-spacing: 0.08em; }
+		.tk span + span { display: none; }
+		.t-num { font-size: 34px; }
+		.t-num small { font-size: 12px; }
+		.t-row { flex-wrap: wrap; gap: 8px; }
+		.mz-g { grid-template-columns: repeat(5, 10px); gap: 3px; }
+		.mz { width: 10px; height: 10px; border-radius: 3px; }
+		.mz-lg { display: none; }
+		.av2 { width: 30px; height: 30px; margin-left: -8px; border-width: 2px; font-size: 12px; }
+		.av2-more { font-size: 10px; }
+		.t-top { font-size: 16px; }
+		.glg { font-size: 10px; gap: 4px 8px; }
+		.fl { gap: 8px; }
+		.fl b { font-size: 18px; }
+		.fl span { font-size: 10px; }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.tile, .mz, .av2, .gseg, .tl-run, .tl-on, .pp i, .sm-spin { animation-duration: 0.01s !important; animation-delay: 0s !important; }
 	}
 
 	/* ───── 良いお年を ───── */
@@ -811,7 +977,7 @@
 	@keyframes plum { 50% { transform: scale(1.3); } }
 
 	/* ───── 一時停止（スペースキー） ───── */
-	.paused :is(.in1, .in2, .in3, .in4, .flip, .paper, .cf, .vbar, .vnum, .crown, .toplead, .later, .later2, .flipin, .thump, .rays, .beams span, .rain span, .shock, .fwi),
+	.paused :is(.in1, .in2, .in3, .in4, .flip, .paper, .cf, .vbar, .vnum, .crown, .toplead, .later, .later2, .thump, .rays, .beams span, .rain span, .shock, .fwi, .tile, .mz, .av2, .gseg, .tl-run, .tl-on, .pp i, .sm-spin),
 	.paused .bigmosaic::after,
 	.paused .ringed::before,
 	.paused .ringed::after,
