@@ -33,8 +33,12 @@
 	/** シーンの長さ（ms）。記事や人が多いほど、降ってくる演出が終わるまで長めに見せる。 */
 	function durOf(i: number): number {
 		if (i === 1) return Math.max(3600, Math.round((1.7 + Math.max(0, st.published - 1) * 0.12 + 0.8) * 1000 + 600));
-		// 書いた人は、落ちてきたあと跳ね回るところも見せたいので長め。
-		if (i === 2) return Math.max(6500, Math.round((1.5 + Math.max(0, st.writers.length - 1) * 0.09 + 4.5) * 1000));
+		// 書いた人は、最後の1人が着地してから少し跳ね回るところまで見せる。
+		// 落ちる距離は startPhys の初期位置（箱の高さは 280px と見積もる）から求める。
+		if (i === 2) {
+			const fall = 280 * 3 + Math.max(0, st.writers.length - 1) * 60 + 60;
+			return Math.max(4500, Math.round(1500 + Math.sqrt((2 * fall) / 2200) * 1000 + 1500));
+		}
 		return [3900, 0, 0, 4000, 5000, 5200, 4500][i];
 	}
 
