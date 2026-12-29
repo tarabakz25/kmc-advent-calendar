@@ -33,7 +33,8 @@
 	/** シーンの長さ（ms）。記事や人が多いほど、降ってくる演出が終わるまで長めに見せる。 */
 	function durOf(i: number): number {
 		if (i === 1) return Math.max(3600, Math.round((1.7 + Math.max(0, st.published - 1) * 0.12 + 0.8) * 1000 + 600));
-		if (i === 2) return Math.max(4600, Math.round((1.5 + Math.max(0, st.writers.length - 1) * 0.09 + 2.6) * 1000));
+		// 書いた人は、落ちてきたあと跳ね回るところも見せたいので長め。
+		if (i === 2) return Math.max(6500, Math.round((1.5 + Math.max(0, st.writers.length - 1) * 0.09 + 4.5) * 1000));
 		return [3900, 0, 0, 4000, 5000, 5200, 4500][i];
 	}
 
@@ -114,15 +115,20 @@
 		e.preventDefault();
 	}
 
-	/* ───── 書いた人のアイコンが上から降ってきて積み重なる（簡易物理） ───── */
-	const PW = 600;
-	const PH = 240;
-	const R = 28;
+	/* ───── 書いた人のアイコンが上から降ってきて、跳ね回る（簡易物理） ───── */
+	/** 遊び場の大きさ（px）。シーンを始めるときに実際の箱から測る。 */
+	let PW = 1000;
+	let PH = 280;
+	/** アイコンの半径（px）。画面が狭いほど小さくする。 */
+	let R = $state(28);
+	let physBox = $state<HTMLElement>();
 	type Body = { x: number; y: number; vx: number; vy: number; rot: number; vr: number };
 	let pb: Body[] = [];
 	let bodies = $state.raw<{ x: number; y: number; rot: number }[]>([]);
 	let physTimer: ReturnType<typeof setTimeout> | undefined;
 	let physRaf = 0;
+	const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const rand = (min: number, max: number) => min + Math.random() * (max - min);
 
 	function stopPhys() {
 		clearTimeout(physTimer);
@@ -131,24 +137,37 @@
 	}
 	function startPhys(delay: number) {
 		stopPhys();
-		const n = st.writers.length;
-		pb = Array.from({ length: n }, (_, k) => ({
-			x: 60 + ((k * 137) % 480),
-			y: -820 - k * 70 - ((k * 29) % 60),
-			vx: ((k * 53) % 160) - 80,
-			vy: 0,
-			rot: ((k * 47) % 60) - 30,
-			vr: ((k * 31) % 240) - 120
-		}));
-		bodies = pb.map((b) => ({ x: b.x, y: b.y, rot: b.rot }));
-		physTimer = setTimeout(runPhys, delay);
+		// 箱はこのシーンを描いたあとにできるので、測るのは落とし始める直前にする。
+		physTimer = setTimeout(() => {
+			if (physBox) {
+				PW = physBox.clientWidth;
+				PH = physBox.clientHeight;
+			}
+			R = Math.round(Math.min(30, Math.max(18, PW / 34)));
+			const n = st.writers.length;
+			pb = Array.from({ length: n }, (_, k) => ({
+				x: R + ((k * 0.618 * PW) % (PW - 2 * R)),
+				y: -PH * 2 - k * 60 - ((k * 29) % 60),
+				vx: rand(-420, 420),
+				vy: 0,
+				rot: ((k * 47) % 40) - 20,
+				vr: rand(-120, 120)
+			}));
+			bodies = pb.map((b) => ({ x: b.x, y: b.y, rot: b.rot }));
+			runPhys();
+		}, delay);
+		bodies = st.writers.map((_, k) => ({ x: 60 + k * 90, y: -2000, rot: 0 }));
 	}
 	function runPhys() {
 		if (physRaf) return;
 		const G = 2200;
-		const E = 0.55;
+		const E = 0.78;
+		/** 傾きの上限（度）。 */
+		const MAX_TILT = 25;
+		const calm = reduceMotion();
 		let last: number | null = null;
-		let rest = 0;
+		/** 次にアイコンを跳ね上げるまでの時間（秒）。 */
+		let kickIn = 1.4;
 		const tick = (now: number) => {
 			last ??= now;
 			const dt = Math.min(0.033, (now - last) / 1000);
@@ -157,20 +176,35 @@
 				physRaf = requestAnimationFrame(tick);
 				return;
 			}
+			// 床で落ち着いたアイコンを、ときどき何個か蹴り上げて動き続けさせる。
+			kickIn -= dt;
+			if (!calm && kickIn <= 0) {
+				kickIn = rand(0.5, 0.9);
+				for (const b of pb) {
+					if (b.y < PH - R * 3 || Math.random() > 0.45) continue;
+					// 箱の高さの 0.5〜1.2 倍くらいまで跳ぶ速さ。
+					b.vy = -rand(Math.sqrt(2 * G * PH * 0.5), Math.sqrt(2 * G * PH * 1.2));
+					b.vx += rand(-520, 520);
+					b.vr += rand(-160, 160);
+				}
+			}
 			for (let sub = 0; sub < 2; sub++) {
 				const h = dt / 2;
 				for (const b of pb) {
 					b.vy += G * h;
 					b.x += b.vx * h;
 					b.y += b.vy * h;
+					// アイコンの顔が逆さにならないよう、傾きは少しだけにして、ばねでまっすぐに戻す。
+					b.vr += (-b.rot * 40 - b.vr * 4) * h;
 					b.rot += b.vr * h;
-					if (b.x < R) (b.x = R), (b.vx = -b.vx * E);
-					if (b.x > PW - R) (b.x = PW - R), (b.vx = -b.vx * E);
+					if (Math.abs(b.rot) > MAX_TILT) (b.rot = Math.sign(b.rot) * MAX_TILT), (b.vr = 0);
+					if (b.x < R) (b.x = R), (b.vx = Math.abs(b.vx) * E);
+					if (b.x > PW - R) (b.x = PW - R), (b.vx = -Math.abs(b.vx) * E);
 					if (b.y > PH - R) {
 						b.y = PH - R;
 						b.vy = -b.vy * E;
-						b.vx *= 0.92;
-						b.vr = b.vr * 0.8 + b.vx * 0.3;
+						b.vx *= 0.97;
+						b.vr += b.vx * 0.05;
 						if (Math.abs(b.vy) < 60) b.vy = 0;
 					}
 				}
@@ -196,8 +230,8 @@
 							a.vy -= jv * ny;
 							c.vx += jv * nx;
 							c.vy += jv * ny;
-							a.vr -= jv * 0.4;
-							c.vr += jv * 0.4;
+							a.vr -= jv * 0.08;
+							c.vr += jv * 0.08;
 						}
 					}
 				}
@@ -208,8 +242,8 @@
 				if (Math.abs(b.vx) + Math.abs(b.vy) > 8) moving = true;
 			}
 			bodies = pb.map((b) => ({ x: b.x, y: b.y, rot: b.rot }));
-			rest = moving ? 0 : rest + dt;
-			if (rest > 0.6) {
+			// 動きを減らす設定のときだけ、落ち着いたら止める。ふだんはシーンを離れるまで動かし続ける。
+			if (calm && !moving) {
 				physRaf = 0;
 				return;
 			}
@@ -431,12 +465,12 @@
 			<span class="kick in1">WRITERS</span>
 			<span class="mega in1">{counts[2]}</span>
 			<p class="lead in2">人が書いてくれました</p>
-			<div class="phys" aria-hidden="true">
+			<div class="phys" aria-hidden="true" bind:this={physBox} style="--r: {R}px">
 				{#each st.writers as w, k (k)}
 					{@const b = bodies[k] ?? { x: 60 + k * 90, y: -200, rot: 0 }}
 					<span
 						class="pav"
-						style="left: {(((b.x - R) / PW) * 100).toFixed(2)}%; top: {(((b.y - R) / PH) * 100).toFixed(2)}%; transform: rotate({Math.round(b.rot)}deg); background: {PAV_BG[k % 4]}"
+						style="transform: translate({(b.x - R).toFixed(1)}px, {(b.y - R).toFixed(1)}px) rotate({Math.round(b.rot)}deg); background: {PAV_BG[k % 4]}"
 					>
 						{#if w.image && !broken[k]}
 							<!-- Google のアイコンは Referer があると表示されないことがあるため送らない。 -->
@@ -782,8 +816,8 @@
 	.beams span:first-child { left: 4%; animation-delay: -1.6s; }
 	.beams span:last-child { right: 4%; animation-direction: alternate-reverse; }
 	@keyframes beam { from { transform: rotate(-22deg); } to { transform: rotate(22deg); } }
-	.phys { position: relative; z-index: 6; width: min(600px, 88vw); aspect-ratio: 600 / 240; border-bottom: 2px solid currentColor; overflow: visible; }
-	.pav { position: absolute; width: 9.333%; aspect-ratio: 1; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; font-family: 'Space Grotesk', sans-serif; font-size: clamp(14px, 2vw, 22px); font-weight: 700; color: #0f3b3a; box-shadow: 0 6px 14px -6px rgb(0 0 0 / 0.5), inset 0 0 0 3px rgb(255 255 255 / 0.35); will-change: transform, left, top; }
+	.phys { position: relative; z-index: 6; width: min(1100px, 92vw); height: clamp(180px, 32vh, 300px); flex: none; border-bottom: 2px solid currentColor; overflow: visible; }
+	.pav { position: absolute; left: 0; top: 0; width: calc(var(--r) * 2); height: calc(var(--r) * 2); border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; font-family: 'Space Grotesk', sans-serif; font-size: calc(var(--r) * 0.78); font-weight: 700; color: #0f3b3a; box-shadow: 0 6px 14px -6px rgb(0 0 0 / 0.5), inset 0 0 0 3px rgb(255 255 255 / 0.35); will-change: transform; }
 	.pav img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 
 	/* ───── 埋まった割合 ───── */
